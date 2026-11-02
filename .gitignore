@@ -209,3 +209,17 @@ feature_counts.csv
 
 # Agent configs
 AGENTS.md
+
+# Historical outputs are stored outside the source checkout.
+/results
+/live_results
+
+# Compatibility directory links (the parent ignore rule '*' hides links
+# without suffixes unless explicitly allowed).
+!/Examples/DatasetIO
+!/Examples/Live
+!/Examples/Monocular-Live
+!/docs
+!/person_feature_analysis
+!/project/tools/orbslam_dataset_player
+!/project/live/live_runner

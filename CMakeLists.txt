@@ -212,10 +212,10 @@ if(realsense2_FOUND)
 endif()
 
 # Live monocular example
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Monocular-Live)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/project/legacy/monocular_live)
 
 add_executable(mono_live
-        Examples/Monocular-Live/mono_live.cc)
+        project/legacy/monocular_live/mono_live.cc)
 
 target_link_libraries(mono_live ${PROJECT_NAME})
 
@@ -393,12 +393,12 @@ if(realsense2_FOUND)
     target_link_libraries(stereo_inertial_realsense_D435i_old ${PROJECT_NAME})
 endif()
 
-include_directories(${PROJECT_SOURCE_DIR}/Examples/DatasetIO)
+include_directories(${PROJECT_SOURCE_DIR}/project/dataset)
 
 add_executable(orbslam_dataset_player
-    Examples/DatasetIO/orbslam_dataset_player.cc
-    Examples/DatasetIO/DatasetReader.cc
-    Examples/DatasetIO/IrtspImuAdapter.cc
+    project/apps/orbslam_dataset_player.cc
+    project/dataset/DatasetReader.cc
+    project/dataset/IrtspImuAdapter.cc
 )
 
 target_link_libraries(orbslam_dataset_player
@@ -406,25 +406,22 @@ target_link_libraries(orbslam_dataset_player
 )
 
 set_target_properties(orbslam_dataset_player PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/DatasetIO
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/project/apps
 )
 
 add_executable(test_trajectory_reference EXCLUDE_FROM_ALL
-    Examples/DatasetIO/test_trajectory_reference.cc
+    project/tests/test_trajectory_reference.cc
 )
 target_link_libraries(test_trajectory_reference ${PROJECT_NAME})
 set_target_properties(test_trajectory_reference PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}
 )
 
-# Put these files under:
-#   Examples/Live/
-# and keep the previously added DatasetRecorder under:
-#   Examples/DatasetIO/
+# Project live sources and generic dataset recording.
 
 include_directories(
-    ${PROJECT_SOURCE_DIR}/Examples/Live
-    ${PROJECT_SOURCE_DIR}/Examples/DatasetIO
+    ${PROJECT_SOURCE_DIR}/project/live
+    ${PROJECT_SOURCE_DIR}/project/dataset
 )
 
 find_package(Threads REQUIRED)
@@ -440,13 +437,13 @@ link_directories(${GSTREAMER_LIBRARY_DIRS})
 add_definitions(${GSTREAMER_CFLAGS_OTHER})
 
 add_executable(live_runner
-    Examples/Live/live_main.cc
-    Examples/Live/LiveConfig.cc
-    Examples/Live/RtspCameraSource.cc
-    Examples/Live/RtspMonoImuSource.cc
-    Examples/Live/SensorLogImuReceiver.cc
-    Examples/Live/OrbSlamRunner.cc
-    Examples/DatasetIO/DatasetRecorder.cc
+    project/apps/live_main.cc
+    project/live/LiveConfig.cc
+    project/live/RtspCameraSource.cc
+    project/live/RtspMonoImuSource.cc
+    project/live/SensorLogImuReceiver.cc
+    project/live/OrbSlamRunner.cc
+    project/dataset/DatasetRecorder.cc
 )
 
 target_link_libraries(live_runner
@@ -458,6 +455,13 @@ target_link_libraries(live_runner
 # Do not inherit whichever runtime output directory happened to be set by the
 # previous ORB-SLAM3 example group.
 set_target_properties(live_runner PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/Live
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/project/apps
 )
 
+
+# Default run outputs live outside the source checkout.
+get_filename_component(ORB_PROJECT_RESULTS_ROOT "${PROJECT_SOURCE_DIR}/../experiment_results" ABSOLUTE)
+foreach(project_target orbslam_dataset_player live_runner)
+    target_compile_definitions(${project_target} PRIVATE
+        ORB_PROJECT_RESULTS_ROOT="${ORB_PROJECT_RESULTS_ROOT}")
+endforeach()

@@ -1,5 +1,9 @@
 # ORB-SLAM3
 
+Project-specific iRTSP acquisition/replay, tools and layout are documented in
+[project/README.md](project/README.md). The upstream library remains in `src/`
+and `include/`; the sections below describe the inherited ORB-SLAM3 project.
+
 ### V1.0, December 22th, 2021
 **Authors:** Carlos Campos, Richard Elvira, Juan J. Gómez Rodríguez, [José M. M. Montiel](http://webdiis.unizar.es/~josemari/), [Juan D. Tardos](http://webdiis.unizar.es/~jdtardos/).
 
