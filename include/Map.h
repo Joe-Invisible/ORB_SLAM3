@@ -131,6 +131,9 @@ public:
     unsigned int GetLowerKFID();
 
     void PreSave(std::set<GeometricCamera*> &spCams);
+    // Legacy archives may include a consumed map's stale keyframe-only backup.
+    // Test serialized snapshots before PostLoad changes their containers.
+    bool IsMergedSerializationSnapshotOf(const Map* other) const;
     void PostLoad(KeyFrameDatabase* pKFDB, ORBVocabulary* pORBVoc/*, map<long unsigned int, KeyFrame*>& mpKeyFrameId*/, map<unsigned int, GeometricCamera*> &mpCams);
 
     void printReprojectionError(list<KeyFrame*> &lpLocalWindowKFs, KeyFrame* mpCurrentKF, string &name, string &name_folder);

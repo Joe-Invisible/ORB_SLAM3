@@ -359,7 +359,11 @@ void Map::SetLastMapChange(int currentChangeId)
 void Map::PreSave(std::set<GeometricCamera*> &spCams)
 {
     int nMPWithoutObs = 0;
-    for(MapPoint* pMPi : mspMapPoints)
+    // Removing an observation can mark a point bad and erase it from this
+    // map. Traverse a snapshot so save-time cleanup cannot invalidate the
+    // live set iterator (notably after loop closure / map merging).
+    const std::vector<MapPoint*> mapPoints(mspMapPoints.begin(), mspMapPoints.end());
+    for(MapPoint* pMPi : mapPoints)
     {
         if(!pMPi || pMPi->isBad())
             continue;
@@ -390,7 +394,7 @@ void Map::PreSave(std::set<GeometricCamera*> &spCams)
 
     // Backup of MapPoints
     mvpBackupMapPoints.clear();
-    for(MapPoint* pMPi : mspMapPoints)
+    for(MapPoint* pMPi : mapPoints)
     {
         if(!pMPi || pMPi->isBad())
             continue;
@@ -424,7 +428,26 @@ void Map::PreSave(std::set<GeometricCamera*> &spCams)
 
 }
 
-void Map::PostLoad(KeyFrameDatabase* pKFDB, ORBVocabulary* pORBVoc/*, map<long unsigned int, KeyFrame*>& mpKeyFrameId*/, map<unsigned int, GeometricCamera*> &mpCams)
+bool Map::IsMergedSerializationSnapshotOf(const Map* other) const
+{
+    if(!other || other == this || !mvpBackupMapPoints.empty() || mvpBackupKeyFrames.empty())
+        return false;
+    const std::set<KeyFrame*> owners(other->mvpBackupKeyFrames.begin(), other->mvpBackupKeyFrames.end());
+    bool hasRetainedKeyframe = false;
+    for(KeyFrame* keyframe : mvpBackupKeyFrames)
+    {
+        // The stale backup may also contain keyframes culled after the merge;
+        // those are deliberately absent from the owning map's new snapshot.
+        if(!keyframe || keyframe->isBad())
+            continue;
+        if(owners.count(keyframe) == 0)
+            return false;
+        hasRetainedKeyframe = true;
+    }
+    return hasRetainedKeyframe;
+}
+
+void Map::PostLoad(KeyFrameDatabase* pKFDB, ORBVocabulary* pORBVoc/*, map<long unsigned int, KeyFrame*>& mpKeyFrameId*/, map<unsigned int, GeometricCamera*>& mpCams)
 {
     std::copy(mvpBackupMapPoints.begin(), mvpBackupMapPoints.end(), std::inserter(mspMapPoints, mspMapPoints.begin()));
     std::copy(mvpBackupKeyFrames.begin(), mvpBackupKeyFrames.end(), std::inserter(mspKeyFrames, mspKeyFrames.begin()));
@@ -488,6 +511,7 @@ void Map::PostLoad(KeyFrameDatabase* pKFDB, ORBVocabulary* pORBVoc/*, map<long u
     }
 
     mvpBackupMapPoints.clear();
+    mvpBackupKeyFrames.clear();
 }
 
 

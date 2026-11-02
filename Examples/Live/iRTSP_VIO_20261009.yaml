@@ -1,0 +1,56 @@
+%YAML:1.0
+
+# Experimental iRTSP calibration candidate; not independent validation.
+# Source: /home/joe/slam/calibration/kalibr/irtsp_camera_imu_calibration_20261006/calibration_20261009/candidate
+# Fixed landscape orientation, lens/capture configuration and resolution.
+# cv::imread returns BGR. No image/K rotation or image resizing.
+File.version: "1.0"
+Camera.type: "PinHole"
+Camera1.fx: 861.12157307494419
+Camera1.fy: 862.00066179591249
+Camera1.cx: 647.87303507868171
+Camera1.cy: 366.51979261880342
+Camera1.k1: 0.082579315058627603
+Camera1.k2: -0.15734669947711868
+Camera1.p1: 0.0019263277826632012
+Camera1.p2: 0.004269308261161806
+Camera.width: 1280
+Camera.height: 720
+Camera.fps: 30
+Camera.RGB: 0
+
+# Camera -> IMU/body = inverse(Kalibr T_cam_imu).
+IMU.T_b_c1: !!opencv-matrix
+   rows: 4
+   cols: 4
+   dt: f
+   data: [0.00072193570383586952, -0.99999312314350119, -0.0036376468419619095, 0.048186084014448446, -0.999910402774848, -0.00067324354077742991, -0.013369112378052442, 0.0047554079678506804, 0.013366571418345118, 0.003646972558453095, -0.99990401257304551, -0.0098098016035837385, 0, 0, 0, 1]
+IMU.NoiseGyro: 8.1361393100000002e-05
+IMU.NoiseAcc: 0.00079114707000000001
+IMU.GyroWalk: 1.0000000000000001e-05
+IMU.AccWalk: 3.7830628899999998e-05
+IMU.Frequency: 100.0
+
+# GyroWalk=1e-5 is an engineering assumption; Allan K was unresolved.
+# The player applies these adapter-only settings, exactly once.
+# Kalibr convention: t_imu = t_camera + timeshift_cam_imu.
+Irtsp.CameraToImuShiftSeconds: -0.0039957051724341074
+Irtsp.AppleRawAcceleration: 1
+Irtsp.MaxImuGapSeconds: 0.015
+
+ORBextractor.nFeatures: 1000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 20
+ORBextractor.minThFAST: 7
+
+Viewer.KeyFrameSize: 0.05
+Viewer.KeyFrameLineWidth: 1.0
+Viewer.GraphLineWidth: 0.9
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.08
+Viewer.CameraLineWidth: 3.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -0.7
+Viewer.ViewpointZ: -1.8
+Viewer.ViewpointF: 500.0

@@ -26,6 +26,7 @@
 
 #include<mutex>
 #include<chrono>
+#include<cstdlib>
 
 namespace ORB_SLAM3
 {
@@ -63,6 +64,9 @@ void LocalMapping::SetTracker(Tracking *pTracker)
 
 void LocalMapping::Run()
 {
+    // Detailed per-keyframe initialization tracing is explicitly opt-in.
+    const char* initDebugEnv = std::getenv("ORB_SLAM3_IMU_INIT_DEBUG");
+    const bool logImuInitDetails = initDebugEnv && std::string(initDebugEnv) == "1";
     mbFinished = false;
 
     while(1)
@@ -147,7 +151,9 @@ void LocalMapping::Run()
                     if(countsForInit)
                         mTinit += dt;
 
-                    cout << "[IMU INIT DBG]"
+                    if(logImuInitDetails)
+                    {
+                        cout << "[IMU INIT DBG]"
                          << " KF=" << mpCurrentKeyFrame->mnId
                          << " dt=" << dt
                          << " d1=" << dist1
@@ -159,6 +165,7 @@ void LocalMapping::Run()
                          << " BA2=" << mpCurrentKeyFrame->GetMap()->GetIniertialBA2()
                          << " inliers=" << mpTracker->GetMatchesInliers()
                          << endl;
+                    }
                         if(!mpCurrentKeyFrame->GetMap()->GetIniertialBA2())
                         {
                             if((mTinit<10.f) && (dist<0.02))

@@ -495,7 +495,10 @@ void KeyFrame::ChangeParent(KeyFrame *pKF)
     }
 
     mpParent = pKF;
-    pKF->AddChild(this);
+    // SetBadFlag can detach children when this keyframe has no parent.
+    // A null parent denotes a root, not a keyframe to dereference.
+    if(pKF)
+        pKF->AddChild(this);
 }
 
 set<KeyFrame*> KeyFrame::GetChilds()

@@ -313,11 +313,12 @@ void Atlas::PreSave()
             return elem1->GetId() < elem2->GetId();
         }
     };
-    std::copy(mspMaps.begin(), mspMaps.end(), std::back_inserter(mvpBackupMaps));
-    sort(mvpBackupMaps.begin(), mvpBackupMaps.end(), compFunctor());
-
+    // Build the archive from valid maps, rather than archiving a vector that
+    // still contains maps consumed by a merge or removed as empty below.
+    mvpBackupMaps.clear();
+    const std::vector<Map*> maps(mspMaps.begin(), mspMaps.end());
     std::set<GeometricCamera*> spCams(mvpCameras.begin(), mvpCameras.end());
-    for(Map* pMi : mvpBackupMaps)
+    for(Map* pMi : maps)
     {
         if(!pMi || pMi->IsBad())
             continue;
@@ -328,7 +329,9 @@ void Atlas::PreSave()
             continue;
         }
         pMi->PreSave(spCams);
+        mvpBackupMaps.push_back(pMi);
     }
+    sort(mvpBackupMaps.begin(), mvpBackupMaps.end(), compFunctor());
     RemoveBadMaps();
 }
 
@@ -341,8 +344,34 @@ void Atlas::PostLoad()
     }
 
     mspMaps.clear();
+    // Older files can retain the consumed map's pre-load keyframe backup.
+    // Boost pointer tracking reveals that every retained keyframe is
+    // owned by another snapshot, while the consumed snapshot has no points.
+    // Select maps before PostLoad clears the backup containers. This preserves
+    // the merged graph and avoids restoring its shared keyframes twice.
+    std::vector<Map*> mapsToRestore;
+    std::set<Map*> selected;
+    for(Map* candidate : mvpBackupMaps)
+    {
+        if(!candidate || selected.count(candidate))
+            continue;
+        bool obsolete = false;
+        for(Map* owner : mvpBackupMaps)
+            if(candidate->IsMergedSerializationSnapshotOf(owner))
+            {
+                cout << "[ATLAS LOAD] Skips obsolete merged-map snapshot " << candidate->GetId()
+                     << "; keyframes belong to map " << owner->GetId() << endl;
+                obsolete = true;
+                break;
+            }
+        if(!obsolete)
+        {
+            mapsToRestore.push_back(candidate);
+            selected.insert(candidate);
+        }
+    }
     unsigned long int numKF = 0, numMP = 0;
-    for(Map* pMi : mvpBackupMaps)
+    for(Map* pMi : mapsToRestore)
     {
         mspMaps.insert(pMi);
         pMi->PostLoad(mpKeyFrameDB, mpORBVocabulary, mpCams);

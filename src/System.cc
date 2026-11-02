@@ -20,6 +20,7 @@
 
 #include "System.h"
 #include "Converter.h"
+#include "TrajectoryReference.h"
 #include <thread>
 #include <pangolin/pangolin.h>
 #include <iomanip>
@@ -525,27 +526,27 @@ void System::Shutdown()
 
     mpLocalMapper->RequestFinish();
     mpLoopCloser->RequestFinish();
-    /*if(mpViewer)
+    if(mpViewer)
     {
         mpViewer->RequestFinish();
-        while(!mpViewer->isFinished())
-            usleep(5000);
-    }*/
+        mpViewer->Release();
+    }
 
-    // Wait until all thread have effectively stopped
-    /*while(!mpLocalMapper->isFinished() || !mpLoopCloser->isFinished() || mpLoopCloser->isRunningGBA())
+    // Serialization traverses the whole Atlas: no mapping thread may mutate it.
+    // Joining also avoids racing process teardown with worker-owned outputs.
+    cout << "Waiting for SLAM workers to finish..." << endl;
+    if(mptLocalMapping->joinable())
+        mptLocalMapping->join();
+    if(mptLoopClosing->joinable())
+        mptLoopClosing->join();
+    while(mpLoopCloser->isRunningGBA())
     {
-        if(!mpLocalMapper->isFinished())
-            cout << "mpLocalMapper is not finished" << endl;*/
-        /*if(!mpLoopCloser->isFinished())
-            cout << "mpLoopCloser is not finished" << endl;
-        if(mpLoopCloser->isRunningGBA()){
-            cout << "mpLoopCloser is running GBA" << endl;
-            cout << "break anyway..." << endl;
-            break;
-        }*/
-        /*usleep(5000);
-    }*/
+        usleep(5000);
+    }
+    // The viewer's Stop button can call Shutdown from its own thread.
+    if(mpViewer && mptViewer->get_id() != std::this_thread::get_id() && mptViewer->joinable())
+        mptViewer->join();
+    cout << "SLAM workers stopped." << endl;
 
     if(!mStrSaveAtlasToFile.empty())
     {
@@ -608,11 +609,9 @@ void System::SaveTrajectoryTUM(const string &filename)
         Sophus::SE3f Trw;
 
         // If the reference keyframe was culled, traverse the spanning tree to get a suitable keyframe.
-        while(pKF->isBad())
-        {
-            Trw = Trw * pKF->mTcp;
-            pKF = pKF->GetParent();
-        }
+        pKF = ResolveTrajectoryReference(pKF, &Trw);
+        if(!pKF)
+            continue;
 
         Trw = Trw * pKF->GetPose() * Two;
 
@@ -837,13 +836,9 @@ void System::SaveTrajectoryEuRoC(const string &filename)
 
         //cout << "2.5" << endl;
 
-        while(pKF->isBad())
-        {
-            //cout << " 2.bad" << endl;
-            Trw = Trw * pKF->mTcp;
-            pKF = pKF->GetParent();
-            //cout << "--Parent KF: " << pKF->mnId << endl;
-        }
+        pKF = ResolveTrajectoryReference(pKF, &Trw);
+        if(!pKF)
+            continue;
 
         if(!pKF || pKF->GetMap() != pBiggerMap)
         {
@@ -942,13 +937,9 @@ void System::SaveTrajectoryEuRoC(const string &filename, Map* pMap)
 
         //cout << "2.5" << endl;
 
-        while(pKF->isBad())
-        {
-            //cout << " 2.bad" << endl;
-            Trw = Trw * pKF->mTcp;
-            pKF = pKF->GetParent();
-            //cout << "--Parent KF: " << pKF->mnId << endl;
-        }
+        pKF = ResolveTrajectoryReference(pKF, &Trw);
+        if(!pKF)
+            continue;
 
         if(!pKF || pKF->GetMap() != pMap)
         {
@@ -1057,13 +1048,9 @@ void System::SaveTrajectoryEuRoC(const string &filename, Map* pMap)
 
         //cout << "2.5" << endl;
 
-        while(pKF->isBad())
-        {
-            //cout << " 2.bad" << endl;
-            Trw = Trw * pKF->mTcp;
-            pKF = pKF->GetParent();
-            //cout << "--Parent KF: " << pKF->mnId << endl;
-        }
+        pKF = ResolveTrajectoryReference(pKF, &Trw);
+        if(!pKF)
+            continue;
 
         if(!pKF || pKF->GetMap() != pBiggerMap)
         {
@@ -1287,11 +1274,9 @@ void System::SaveKeyFrameTrajectoryEuRoC(const string &filename, Map* pMap)
 
         cv::Mat Trw = cv::Mat::eye(4,4,CV_32F);
 
-        while(pKF->isBad())
-        {
-            Trw = Trw * Converter::toCvMat(pKF->mTcp.matrix());
-            pKF = pKF->GetParent();
-        }
+        pKF = ResolveTrajectoryReference(pKF, &Trw);
+        if(!pKF)
+            continue;
 
         Trw = Trw * pKF->GetPoseCv() * Two;
 
@@ -1344,11 +1329,9 @@ void System::SaveTrajectoryKITTI(const string &filename)
         if(!pKF)
             continue;
 
-        while(pKF->isBad())
-        {
-            Trw = Trw * pKF->mTcp;
-            pKF = pKF->GetParent();
-        }
+        pKF = ResolveTrajectoryReference(pKF, &Trw);
+        if(!pKF)
+            continue;
 
         Trw = Trw * pKF->GetPose() * Tow;
 
@@ -1509,6 +1492,7 @@ void System::SaveAtlas(int type){
         //clock_t start = clock();
 
         // Save the current session
+        cout << "Preparing Atlas for serialization..." << endl;
         mpAtlas->PreSave();
 
         string pathSaveFileName = "./";
@@ -1524,11 +1508,14 @@ void System::SaveAtlas(int type){
             cout << "Starting to write the save text file " << endl;
             std::remove(pathSaveFileName.c_str());
             std::ofstream ofs(pathSaveFileName, std::ios::binary);
+            if(!ofs) throw std::runtime_error("Cannot create Atlas: " + pathSaveFileName);
             boost::archive::text_oarchive oa(ofs);
 
             oa << strVocabularyName;
             oa << strVocabularyChecksum;
             oa << mpAtlas;
+            ofs.flush();
+            if(!ofs) throw std::runtime_error("Failed writing Atlas: " + pathSaveFileName);
             cout << "End to write the save text file" << endl;
         }
         else if(type == BINARY_FILE) // File binary
@@ -1536,10 +1523,13 @@ void System::SaveAtlas(int type){
             cout << "Starting to write the save binary file" << endl;
             std::remove(pathSaveFileName.c_str());
             std::ofstream ofs(pathSaveFileName, std::ios::binary);
+            if(!ofs) throw std::runtime_error("Cannot create Atlas: " + pathSaveFileName);
             boost::archive::binary_oarchive oa(ofs);
             oa << strVocabularyName;
             oa << strVocabularyChecksum;
             oa << mpAtlas;
+            ofs.flush();
+            if(!ofs) throw std::runtime_error("Failed writing Atlas: " + pathSaveFileName);
             cout << "End to write save binary file" << endl;
         }
     }
@@ -1602,6 +1592,9 @@ bool System::LoadAtlas(int type)
         mpAtlas->SetKeyFrameDababase(mpKeyFrameDatabase);
         mpAtlas->SetORBVocabulary(mpVocabulary);
         mpAtlas->PostLoad();
+        cout << "Loaded Atlas: " << mpAtlas->CountMaps() << " maps, "
+             << mpAtlas->GetNumLivedKF() << " keyframes, "
+             << mpAtlas->GetNumLivedMP() << " map points" << endl;
 
         return true;
     }

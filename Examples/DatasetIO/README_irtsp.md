@@ -99,15 +99,16 @@ supported, and is never synthesized during raw recording.
 `orbslam_dataset_player ... --sensor mono --no-viewer` consumes these camera files
 unchanged, using a separately calibrated fixed camera YAML. Reader readback was
 tested; running ORB-SLAM on the black validation images was intentionally omitted.
-`--sensor mono-imu` reports that an explicit resampling adapter is needed for
-raw-only datasets. That adapter, IMU::Point conversion, camera/IMU extrinsics,
-and Kalibr conversion are future work. All their raw input data is retained.
+Calibrated raw-stream replay is now available through the explicit
+`--sensor mono-imu --imu-adapter irtsp` path. See
+[README_irtsp_vio.md](README_irtsp_vio.md) for the validation wrapper, input
+conventions and limitations. The raw reader/recorder still never pairs streams.
 
 The recorder is ready to collect camera calibration, camera/IMU calibration, and
 ordinary SLAM datasets. Useful calibration requires a visible calibration target;
 visual-inertial calibration requires appropriate motion and later conversion.
-SLAM testing additionally requires a calibrated camera model, and inertial SLAM
-requires the future replay adapter and valid calibration.
+SLAM testing additionally requires a calibrated camera model; inertial SLAM
+requires matching camera/IMU calibration and the explicit replay adapter.
 
 ## Validation on 2026-10-01
 

@@ -28,11 +28,13 @@
 #include "KannalaBrandt8.h"
 #include "MLPnPsolver.h"
 #include "GeometricTools.h"
+#include "TrajectoryReference.h"
 
 #include <iostream>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include <mutex>
 #include <chrono>
@@ -1757,6 +1759,13 @@ bool Tracking::PredictStateIMU()
                const Eigen::Vector3f& twb2,
                const Eigen::Vector3f& Vwb2)
     {
+        static const bool enabled = [] {
+            const char* value = std::getenv("ORB_SLAM3_IMU_PRED_DEBUG");
+            return value && std::string(value) == "1";
+        }();
+        if(!enabled)
+            return;
+
         const float cos_angle = std::max(
             -1.0f,
             std::min(1.0f, 0.5f * (dR.trace() - 1.0f)));
@@ -4122,7 +4131,7 @@ void Tracking::InformOnlyTracking(const bool &flag)
 void Tracking::UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurrentKeyFrame)
 {
     Map * pMap = pCurrentKeyFrame->GetMap();
-    unsigned int index = mnFirstFrameId;
+    size_t invalidReferences = 0;
     list<ORB_SLAM3::KeyFrame*>::iterator lRit = mlpReferences.begin();
     list<bool>::iterator lbL = mlbLost.begin();
     for(auto lit=mlRelativeFramePoses.begin(),lend=mlRelativeFramePoses.end();lit!=lend;lit++, lRit++, lbL++)
@@ -4130,11 +4139,14 @@ void Tracking::UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurr
         if(*lbL)
             continue;
 
-        KeyFrame* pKF = *lRit;
-
-        while(pKF->isBad())
+        KeyFrame* pKF = ResolveTrajectoryReference(*lRit);
+        if(!pKF)
         {
-            pKF = pKF->GetParent();
+            // Keep the history lists aligned, but never rescale/export a pose
+            // whose reference disappeared. This does not alter live tracking.
+            *lbL = true;
+            ++invalidReferences;
+            continue;
         }
 
         if(pKF->GetMap() == pMap)
@@ -4142,6 +4154,10 @@ void Tracking::UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurr
             (*lit).translation() *= s;
         }
     }
+
+    if(invalidReferences)
+        cout << "[TRAJECTORY REF] IMU update omitted " << invalidReferences
+             << " historical pose(s) without a surviving reference." << endl;
 
     mLastBias = b;
 

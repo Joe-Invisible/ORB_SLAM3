@@ -398,6 +398,7 @@ include_directories(${PROJECT_SOURCE_DIR}/Examples/DatasetIO)
 add_executable(orbslam_dataset_player
     Examples/DatasetIO/orbslam_dataset_player.cc
     Examples/DatasetIO/DatasetReader.cc
+    Examples/DatasetIO/IrtspImuAdapter.cc
 )
 
 target_link_libraries(orbslam_dataset_player
@@ -406,6 +407,14 @@ target_link_libraries(orbslam_dataset_player
 
 set_target_properties(orbslam_dataset_player PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/Examples/DatasetIO
+)
+
+add_executable(test_trajectory_reference EXCLUDE_FROM_ALL
+    Examples/DatasetIO/test_trajectory_reference.cc
+)
+target_link_libraries(test_trajectory_reference ${PROJECT_NAME})
+set_target_properties(test_trajectory_reference PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}
 )
 
 # Put these files under:

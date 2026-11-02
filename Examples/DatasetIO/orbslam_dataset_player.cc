@@ -2,6 +2,7 @@
 #include "ImuTypes.h"
 
 #include "DatasetReader.h"
+#include "IrtspImuAdapter.h"
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -10,7 +11,10 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cmath>
+#include <csignal>
 #include <cstring>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -21,6 +25,8 @@
 #include <vector>
 
 namespace {
+volatile std::sig_atomic_t running = 1;
+void stop(int) { running = 0; }
 
 enum SensorMode {
     SENSOR_MONO,
@@ -35,6 +41,9 @@ struct Args {
     SensorMode sensor = SENSOR_MONO;
     bool realtime = true;
     bool viewer = true;
+    bool irtsp = false;
+    bool check_atlas = false;
+    bool resave_atlas = false;
 };
 
 std::string joinPath(const std::string& a, const std::string& b) {
@@ -68,7 +77,7 @@ Args parseArgs(int argc, char** argv) {
         throw std::runtime_error(
             "Usage: orbslam_dataset_player VOCAB SETTINGS DATASET "
             "[--sensor mono|mono-imu] [--realtime|--fast] "
-            "[--no-viewer] [--output-dir DIR]");
+            "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--check-atlas|--resave-atlas]");
     }
 
     Args a;
@@ -90,6 +99,14 @@ Args parseArgs(int argc, char** argv) {
             a.realtime = false;
         } else if (arg == "--no-viewer") {
             a.viewer = false;
+        } else if (arg == "--check-atlas") {
+            a.check_atlas = true;
+        } else if (arg == "--resave-atlas") {
+            a.resave_atlas = true;
+        } else if (arg == "--imu-adapter") {
+            if (++i >= argc || std::string(argv[i]) != "irtsp")
+                throw std::runtime_error("--imu-adapter requires irtsp");
+            a.irtsp = true;
         } else if (arg == "--output-dir") {
             if (++i >= argc) throw std::runtime_error("--output-dir requires a path");
             a.output_dir = argv[i];
@@ -97,6 +114,10 @@ Args parseArgs(int argc, char** argv) {
             throw std::runtime_error("Unknown argument: " + arg);
         }
     }
+    if (a.irtsp && a.sensor != SENSOR_MONO_IMU)
+        throw std::runtime_error("The iRTSP IMU adapter requires --sensor mono-imu");
+    if (a.check_atlas && a.resave_atlas)
+        throw std::runtime_error("Select --check-atlas or --resave-atlas");
     return a;
 }
 
@@ -109,14 +130,61 @@ inline double secondsFrom(std::int64_t timestamp_ns, std::int64_t origin_ns) {
 int main(int argc, char** argv) {
     try {
         const Args args = parseArgs(argc, argv);
+        std::signal(SIGINT, stop);
+        std::signal(SIGTERM, stop);
+        if (args.check_atlas || args.resave_atlas) {
+            cv::FileStorage settings(args.settings, cv::FileStorage::READ);
+            const auto load = settings["System.LoadAtlasFromFile"];
+            const auto save = settings["System.SaveAtlasToFile"];
+            const bool saving = !save.empty() && save.isString() && !save.string().empty();
+            if (!settings.isOpened() || load.empty() || !load.isString() || load.string().empty())
+                throw std::runtime_error("Atlas check/resave requires LoadAtlasFromFile");
+            if (args.check_atlas && saving)
+                throw std::runtime_error("--check-atlas requires no SaveAtlasToFile");
+            if (args.resave_atlas && (!saving || load.string() == save.string()))
+                throw std::runtime_error("--resave-atlas requires distinct load and save stems");
+            ORB_SLAM3::System slam(args.vocabulary, args.settings,
+                args.sensor == SENSOR_MONO ? ORB_SLAM3::System::MONOCULAR : ORB_SLAM3::System::IMU_MONOCULAR, false);
+            slam.Shutdown();
+            std::cout << (args.resave_atlas ? "Atlas resave completed; no recording processed.\n" :
+                          "Atlas load check passed; no recording processed or Atlas modified.\n");
+            return EXIT_SUCCESS;
+        }
         const DatasetReader dataset(args.dataset);
-        const std::vector<CameraSample>& camera = dataset.camera();
-        const std::vector<ImuSample>& imu = dataset.imu();
+        std::vector<CameraSample> camera = dataset.camera();
+        std::vector<ImuSample> imu = dataset.imu();
+        int expected_width = 0, expected_height = 0;
+        std::int64_t shift_ns = 0;
+        if (args.irtsp) {
+            if (!imu.empty()) throw std::runtime_error("iRTSP adapter requires native raw data without imu.csv");
+            cv::FileStorage settings(args.settings, cv::FileStorage::READ);
+            if (!settings.isOpened() || settings["Irtsp.CameraToImuShiftSeconds"].empty() ||
+                settings["Irtsp.MaxImuGapSeconds"].empty() ||
+                settings["Irtsp.AppleRawAcceleration"].empty() ||
+                int(settings["Irtsp.AppleRawAcceleration"]) != 1)
+                throw std::runtime_error("Use a calibrated iRTSP settings file with explicit input conventions");
+            const double shift_s = settings["Irtsp.CameraToImuShiftSeconds"];
+            const double gap_s = settings["Irtsp.MaxImuGapSeconds"];
+            if (!std::isfinite(shift_s) || std::abs(shift_s) > .1 ||
+                !std::isfinite(gap_s) || gap_s <= 0 || gap_s > .1)
+                throw std::runtime_error("Invalid iRTSP time shift/gap settings");
+            expected_width = int(settings["Camera.width"]);
+            expected_height = int(settings["Camera.height"]);
+            if (expected_width <= 0 || expected_height <= 0)
+                throw std::runtime_error("Missing calibrated image dimensions");
+            shift_ns = std::llround(shift_s * 1e9);
+            for (auto& frame : camera) frame.timestamp_ns += shift_ns;
+            imu = AdaptIrtspImu(dataset.rawGyro(), dataset.rawAccel(), camera,
+                                std::llround(gap_s * 1e9));
+            std::cout << "iRTSP: t_camera += " << std::setprecision(12) << shift_s
+                      << " s; specific force = -Apple raw acceleration; gyro unchanged.\n"
+                      << "Separate linear interpolation at gyro times and camera boundaries; no extrapolation.\n";
+        }
 
         if (args.sensor == SENSOR_MONO_IMU && imu.empty()) {
             throw std::runtime_error(
                 dataset.hasRawImu() ?
-                "Dataset contains independent raw gyro/accel. Visual-inertial replay requires a future explicit resampling adapter; use --sensor mono now." :
+                "Dataset contains independent raw gyro/accel; select --imu-adapter irtsp with calibrated iRTSP settings." :
                 "--sensor mono-imu requested, but this dataset has no IMU stream");
         }
 
@@ -137,6 +205,20 @@ int main(int argc, char** argv) {
         }
 
         makeDirectories(args.output_dir);
+        std::ofstream statistics(joinPath(args.output_dir, "tracking.csv"));
+        if (!statistics) throw std::runtime_error("Cannot create tracking.csv");
+        statistics << "frame,source_timestamp_ns,slam_timestamp_s,imu_count,state,track_ms\n";
+        std::ofstream adapted;
+        if (args.irtsp) {
+            adapted.open(joinPath(args.output_dir, "adapted_imu.csv"));
+            if (!adapted) throw std::runtime_error("Cannot create adapted_imu.csv");
+            adapted << "timestamp_ns,gx,gy,gz,fx,fy,fz\n" << std::setprecision(17);
+            for (const auto& m : imu)
+                adapted << m.timestamp_ns << ',' << m.gyro_x << ',' << m.gyro_y << ',' << m.gyro_z
+                        << ',' << m.accel_x << ',' << m.accel_y << ',' << m.accel_z << '\n';
+            adapted.close();
+            if (!adapted) throw std::runtime_error("Failed writing adapted_imu.csv");
+        }
 
         const ORB_SLAM3::System::eSensor orb_sensor =
             (args.sensor == SENSOR_MONO)
@@ -146,7 +228,7 @@ int main(int argc, char** argv) {
         ORB_SLAM3::System slam(args.vocabulary, args.settings, orb_sensor, args.viewer);
 
         std::size_t imu_index = 0;
-        if (args.sensor == SENSOR_MONO_IMU) {
+        if (args.sensor == SENSOR_MONO_IMU && !args.irtsp) {
             if (imu.front().timestamp_ns > camera.front().timestamp_ns) {
                 std::cerr << "WARNING: IMU begins after the first camera frame. "
                              "Visual-inertial initialization may be weakened.\n";
@@ -161,17 +243,20 @@ int main(int argc, char** argv) {
         std::vector<ORB_SLAM3::IMU::Point> imu_batch;
         double total_track_s = 0.0;
 
-        for (std::size_t i = 0; i < camera.size(); ++i) {
+        std::size_t processed = 0;
+        for (std::size_t i = 0; i < camera.size() && running; ++i) {
             const std::string image_path = dataset.absolutePath(camera[i].filename);
             cv::Mat image = cv::imread(image_path, cv::IMREAD_UNCHANGED);
             if (image.empty()) {
                 throw std::runtime_error("Cannot load image " + image_path);
             }
+            if (args.irtsp && (image.cols != expected_width || image.rows != expected_height))
+                throw std::runtime_error("Image dimensions disagree with calibrated iRTSP settings; restart landscape");
 
             const double frame_time_s = secondsFrom(camera[i].timestamp_ns, origin_ns);
             imu_batch.clear();
 
-            if (args.sensor == SENSOR_MONO_IMU && i > 0) {
+            if (args.sensor == SENSOR_MONO_IMU && (i > 0 || args.irtsp)) {
                 while (imu_index < imu.size() &&
                        imu[imu_index].timestamp_ns <= camera[i].timestamp_ns) {
                     const ImuSample& m = imu[imu_index];
@@ -197,6 +282,11 @@ int main(int argc, char** argv) {
             const double track_s =
                 std::chrono::duration_cast<std::chrono::duration<double> >(end - begin).count();
             total_track_s += track_s;
+            ++processed;
+            statistics << i << ',' << dataset.camera()[i].timestamp_ns << ','
+                       << std::setprecision(12) << frame_time_s << ',' << imu_batch.size()
+                       << ',' << slam.GetTrackingState() << ',' << track_s * 1000.0 << '\n';
+            if ((i + 1) % 30 == 0) statistics.flush();
 
             if ((i + 1) % 30 == 0 || i + 1 == camera.size()) {
                 std::cout << "\rFrame " << (i + 1) << '/' << camera.size();
@@ -220,12 +310,28 @@ int main(int argc, char** argv) {
         std::cout << '\n';
 
         slam.Shutdown();
+        // Preserve the live runner's sparse map export on completion or Ctrl+C.
+        // Export every valid Atlas map before the empty-current-map guard below.
+        slam.SavePointCloudPLY(joinPath(args.output_dir, "ORB_SLAM3_PointCloud"));
+        statistics.flush();
+        if (!statistics) throw std::runtime_error("Failed writing tracking.csv");
 
         if (args.sensor == SENSOR_MONO) {
             // ORB-SLAM3's monocular examples conventionally save keyframes.
             slam.SaveKeyFrameTrajectoryTUM(
                 joinPath(args.output_dir, "KeyFrameTrajectory.txt"));
         } else {
+            // The upstream EuRoC exporters dereference an uninitialized map
+            // pointer if no map retains keyframes. Use the safe current-map
+            // TUM exporter to check availability without changing core code.
+            const std::string preview = joinPath(args.output_dir, "CurrentMapKeyFramesTUM.txt");
+            slam.SaveKeyFrameTrajectoryTUM(preview);
+            std::ifstream keyframes(preview);
+            if (keyframes.peek() == std::ifstream::traits_type::eof()) {
+                std::cerr << "Replay processed " << processed << " frames, but the final map has no keyframes. "
+                          << "Skipping trajectory export; visual-inertial tracking was not validated.\n";
+                return 2;
+            }
             slam.SaveTrajectoryEuRoC(
                 joinPath(args.output_dir, "CameraTrajectory.txt"));
             slam.SaveKeyFrameTrajectoryEuRoC(
@@ -234,7 +340,7 @@ int main(int argc, char** argv) {
 
         std::cout << "Finished. Mean TrackMonocular time: "
                   << std::fixed << std::setprecision(2)
-                  << (1000.0 * total_track_s / static_cast<double>(camera.size()))
+                  << (1000.0 * total_track_s / static_cast<double>(std::max(std::size_t(1), processed)))
                   << " ms\nSaved trajectories under: " << args.output_dir << '\n';
 
         return EXIT_SUCCESS;
