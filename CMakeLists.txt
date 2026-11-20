@@ -57,6 +57,7 @@ src/LoopClosing.cc
 src/ORBextractor.cc
 src/ORBmatcher.cc
 src/FrameDrawer.cc
+project/analysis/ReprojectionLogger.cc
 src/Converter.cc
 src/MapPoint.cc
 src/KeyFrame.cc
@@ -465,3 +466,54 @@ foreach(project_target orbslam_dataset_player live_runner)
     target_compile_definitions(${project_target} PRIVATE
         ORB_PROJECT_RESULTS_ROOT="${ORB_PROJECT_RESULTS_ROOT}")
 endforeach()
+
+add_executable(test_feature_mask EXCLUDE_FROM_ALL project/tests/test_feature_mask.cc)
+target_link_libraries(test_feature_mask ${PROJECT_NAME})
+set_target_properties(test_feature_mask PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+# Semantic filtering stays outside the SLAM library. Baseline/cached builds do
+# not require an inference SDK; online inference is an explicit build option.
+option(ORB_ENABLE_ONNX_FILTER "Build the native CPU YOLO segmentation provider" OFF)
+set(ONNXRUNTIME_ROOT "" CACHE PATH "ONNX Runtime C++ SDK directory")
+
+add_library(project_frame_filtering STATIC
+    project/filtering/FrameFilter.cc
+    project/filtering/MaskCache.cc
+    project/filtering/FilterConfig.cc
+    project/filtering/YoloPostprocess.cc
+)
+target_link_libraries(project_frame_filtering ${OpenCV_LIBS} crypto)
+
+if(ORB_ENABLE_ONNX_FILTER)
+    find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+        HINTS "${ONNXRUNTIME_ROOT}/include")
+    find_library(ONNXRUNTIME_LIBRARY onnxruntime
+        HINTS "${ONNXRUNTIME_ROOT}/lib")
+    if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
+        message(FATAL_ERROR "Set ONNXRUNTIME_ROOT to an extracted ONNX Runtime C++ SDK")
+    endif()
+    target_sources(project_frame_filtering PRIVATE project/filtering/YoloSegmentationFilter.cc)
+    target_include_directories(project_frame_filtering PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
+    target_compile_definitions(project_frame_filtering PRIVATE ORB_HAVE_ONNX_FILTER)
+    target_link_libraries(project_frame_filtering ${ONNXRUNTIME_LIBRARY})
+
+    add_executable(generate_semantic_masks project/apps/generate_semantic_masks.cc)
+    target_link_libraries(generate_semantic_masks project_frame_filtering)
+    set_target_properties(generate_semantic_masks PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/project/apps)
+endif()
+
+foreach(filter_consumer orbslam_dataset_player live_runner test_feature_mask)
+    target_link_libraries(${filter_consumer} project_frame_filtering)
+endforeach()
+
+add_executable(test_yolo_postprocess EXCLUDE_FROM_ALL project/tests/test_yolo_postprocess.cc)
+target_link_libraries(test_yolo_postprocess project_frame_filtering)
+set_target_properties(test_yolo_postprocess PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_rgbd_feature_mask EXCLUDE_FROM_ALL project/tests/test_rgbd_feature_mask.cc)
+target_link_libraries(test_rgbd_feature_mask ${PROJECT_NAME})
+set_target_properties(test_rgbd_feature_mask PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_reprojection_error EXCLUDE_FROM_ALL project/tests/test_reprojection_error.cc)
+set_target_properties(test_reprojection_error PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

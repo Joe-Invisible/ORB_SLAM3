@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
             std::cout << "Dataset recording enabled: " << cfg.dataset_dir << '\n';
         }
 
+        auto frameFilter = cfg.filter.create();
         std::unique_ptr<OrbSlamRunner> slam;
         if (cfg.run_slam) {
             slam.reset(new OrbSlamRunner(
@@ -86,6 +87,10 @@ int main(int argc, char** argv) {
                 cfg.settings_path,
                 cfg.viewer,
                 cfg.output_dir));
+            if (frameFilter) {
+                cfg.filter.writeMetadata(cfg.output_dir + "/filter_config.json");
+                slam->setFrameFilter(std::move(frameFilter), cfg.filter.observeOnly);
+            }
         }
 
         // Start live acquisition only after potentially expensive SLAM setup.

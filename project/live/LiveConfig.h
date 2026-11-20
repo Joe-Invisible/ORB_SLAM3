@@ -1,10 +1,12 @@
 #pragma once
 
 #include "LiveTypes.h"
+#include "project/filtering/FilterConfig.h"
 
 #include <string>
 
 struct LiveConfig {
+    project_filtering::FilterConfig filter;
     std::string source = "rtsp";
     LiveSensorMode sensor = LiveSensorMode::MONO;
 

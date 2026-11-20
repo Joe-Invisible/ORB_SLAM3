@@ -50,19 +50,36 @@ std::vector<CameraSample> DatasetReader::loadCameraCsv(const std::string& path) 
     std::vector<CameraSample> out;
     std::string line;
     bool first_data_line = true;
+    int depth_column = -1;
 
     while (std::getline(f, line)) {
         if (isCommentOrBlank(line)) continue;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
         const std::vector<std::string> c = splitCsv(line);
         if (first_data_line) {
             first_data_line = false;
-            if (!c.empty() && c[0].find("timestamp") != std::string::npos) continue;
+            if (!c.empty() && c[0].find("timestamp") != std::string::npos) {
+                for (size_t column = 0; column < c.size(); ++column) {
+                    if (c[column] == "depth_filename") {
+                        depth_column = column;
+                    }
+                }
+                continue;
+            }
         }
         if (c.size() < 2) throw std::runtime_error("Bad camera.csv row: " + line);
 
         CameraSample sample;
         sample.timestamp_ns = static_cast<std::int64_t>(std::stoll(c[0]));
         sample.filename = c[1];
+        if (depth_column >= 0) {
+            if (static_cast<size_t>(depth_column) >= c.size() || c[depth_column].empty()) {
+                throw std::runtime_error("Missing depth filename: " + line);
+            }
+            sample.depth_filename = c[depth_column];
+        }
         out.push_back(sample);
     }
     return out;

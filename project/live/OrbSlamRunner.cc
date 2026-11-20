@@ -136,6 +136,17 @@ OrbSlamRunner::convertImu(const std::vector<LiveImuSample>& input) const {
     return output;
 }
 
+void OrbSlamRunner::setFrameFilter(std::unique_ptr<project_filtering::FrameFilter> filter, bool observeOnly) {
+    if (frame_count_ || finished_) {
+        throw std::logic_error("Configure filtering before the first frame");
+    }
+    if (sensor_ != LiveSensorMode::MONO && sensor_ != LiveSensorMode::MONO_IMU) {
+        throw std::invalid_argument("Filtering currently supports mono and mono-IMU");
+    }
+    filter_ = std::move(filter);
+    observe_filter_ = observeOnly;
+}
+
 bool OrbSlamRunner::process(const LiveFrame& frame) {
     if (finished_ || !slam_) return false;
     if (frame.image0.empty()) {
@@ -150,6 +161,11 @@ bool OrbSlamRunner::process(const LiveFrame& frame) {
             : (timestamp_s - previous_timestamp_s_) * 1000.0;
 
     const std::vector<ORB_SLAM3::IMU::Point> imu = convertImu(frame.imu);
+    project_filtering::FilterResult filtered;
+    if (filter_) {
+        filtered = filter_->process({frame.image0, "live/" + std::to_string(frame_count_),
+                                     frame.timestamp_ns});
+    }
 
     if (sensor_ == LiveSensorMode::MONO_IMU ||
         sensor_ == LiveSensorMode::STEREO_IMU) {
@@ -237,11 +253,21 @@ bool OrbSlamRunner::process(const LiveFrame& frame) {
 
     switch (sensor_) {
         case LiveSensorMode::MONO:
-            slam_->TrackMonocular(frame.image0, timestamp_s);
+            if (filter_) {
+                slam_->TrackMonocular(frame.image0, timestamp_s, {}, "",
+                                      filtered.exclusionMask, !observe_filter_);
+            } else {
+                slam_->TrackMonocular(frame.image0, timestamp_s);
+            }
             break;
 
         case LiveSensorMode::MONO_IMU:
-            slam_->TrackMonocular(frame.image0, timestamp_s, imu);
+            if (filter_) {
+                slam_->TrackMonocular(frame.image0, timestamp_s, imu, "",
+                                      filtered.exclusionMask, !observe_filter_);
+            } else {
+                slam_->TrackMonocular(frame.image0, timestamp_s, imu);
+            }
             break;
 
         case LiveSensorMode::STEREO:

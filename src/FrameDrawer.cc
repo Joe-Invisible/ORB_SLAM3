@@ -18,6 +18,7 @@
 
 #include "FrameDrawer.h"
 #include "Tracking.h"
+#include "project/analysis/ReprojectionLogger.h"
 
 #include <opencv2/core/core.hpp>
 #include <opencv2/highgui/highgui.hpp>
@@ -427,6 +428,9 @@ void FrameDrawer::DrawTextInfo(cv::Mat &im, int nState, double elapsedTime, cv::
 void FrameDrawer::Update(Tracking *pTracker)
 {
     unique_lock<mutex> lock(mMutex);
+    auto* currentMap = mpAtlas->GetCurrentMap();
+    project_analysis::LogTrackingReprojection(pTracker->mCurrentFrame, pTracker->mState,
+                                              currentMap ? static_cast<long>(currentMap->GetId()) : -1);
     pTracker->mImGray.copyTo(mIm);
     mvCurrentKeys=pTracker->mCurrentFrame.mvKeys;
     mThDepth = pTracker->mCurrentFrame.mThDepth;

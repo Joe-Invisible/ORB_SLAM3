@@ -99,7 +99,31 @@ def main():
     p.add_argument('--quiet', action='store_true', help='Save player output to run.log without echoing it in the terminal')
     p.add_argument('--imu-init-debug', action='store_true', help='Enable detailed per-keyframe IMU INIT DBG tracing')
     p.add_argument('--imu-pred-debug', action='store_true', help='Enable detailed IMU PRED DBG tracing')
+    provider = p.add_mutually_exclusive_group()
+    provider.add_argument('--mask-cache', type=Path, help='Use precomputed frame-bound masks')
+    provider.add_argument('--semantic-model', type=Path, help='Run native CPU segmentation with a local ONNX model')
+    p.add_argument('--filter-classes', help='Comma-separated class IDs (native default: 0/person)')
+    p.add_argument('--filter-confidence', type=float)
+    p.add_argument('--filter-iou', type=float)
+    p.add_argument('--filter-dilate', type=int)
+    p.add_argument('--filter-threads', type=int)
+    p.add_argument('--observe-masks', action='store_true')
     args = p.parse_args()
+    if args.observe_masks and not (args.mask_cache or args.semantic_model):
+        p.error('--observe-masks requires --mask-cache or --semantic-model')
+    if args.mask_cache:
+        args.mask_cache = args.mask_cache.expanduser().resolve()
+    if args.semantic_model:
+        args.semantic_model = args.semantic_model.expanduser().resolve()
+        if not args.semantic_model.is_file():
+            p.error('--semantic-model must be an existing ONNX file')
+    filter_options = {
+        name: getattr(args, name.replace('-', '_'))
+        for name in ('filter-classes', 'filter-confidence', 'filter-iou', 'filter-dilate', 'filter-threads')
+        if getattr(args, name.replace('-', '_')) is not None
+    }
+    if filter_options and not args.semantic_model:
+        p.error('--filter-* options require --semantic-model')
     dataset, output, settings = (v.expanduser().resolve() for v in (args.dataset, args.output, args.settings))
     output.mkdir(parents=True, exist_ok=False)
     info = json.loads((dataset/'session_info.json').read_text())
@@ -129,6 +153,14 @@ def main():
     command = [str(repo/'project/apps/orbslam_dataset_player'), str(repo/'Vocabulary/ORBvoc.txt'),
                str(settings_copy), str(dataset), '--sensor', args.sensor,
                '--output-dir', str(output), '--fast' if args.fast else '--realtime']
+    if args.mask_cache:
+        command += ['--mask-cache', str(args.mask_cache.expanduser().resolve())]
+    if args.semantic_model:
+        command += ['--semantic-model', str(args.semantic_model)]
+    for name, value in filter_options.items():
+        command += ['--' + name, str(value)]
+    if args.observe_masks:
+        command.append('--observe-masks')
     if args.sensor == 'mono-imu':
         command += ['--imu-adapter', 'irtsp']
     if not args.viewer:
@@ -153,7 +185,14 @@ def main():
         child_env['ORB_SLAM3_IMU_PRED_DEBUG'] = '1'
     imu_init_debug = child_env.get('ORB_SLAM3_IMU_INIT_DEBUG') == '1'
     imu_pred_debug = child_env.get('ORB_SLAM3_IMU_PRED_DEBUG') == '1'
-    manifest = dict(start_utc=datetime.now(timezone.utc).isoformat(), dataset=str(dataset),
+    mask_configuration = json.loads((args.mask_cache/'filter.json').read_text()) if args.mask_cache else None
+    manifest = dict(mask_configuration=mask_configuration,
+                    mask_cache=str(args.mask_cache) if args.mask_cache else None,
+                    semantic_model=str(args.semantic_model) if args.semantic_model else None,
+                    semantic_model_sha256=hashlib.sha256(args.semantic_model.read_bytes()).hexdigest() if args.semantic_model else None,
+                    filter_options=filter_options,
+                    mask_mode=('observe' if args.observe_masks else 'reject') if (args.mask_cache or args.semantic_model) else 'off',
+                    start_utc=datetime.now(timezone.utc).isoformat(), dataset=str(dataset),
                     settings_source=str(settings), settings_sha256=hashlib.sha256(settings.read_bytes()).hexdigest(),
                     command=command, git_revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip(),
                     validation_mode=args.validation, validation_seconds=validation_seconds,
@@ -166,13 +205,16 @@ def main():
                     load_atlas_sha256=hashlib.sha256(load_atlas.read_bytes()).hexdigest() if load_atlas else None,
                     save_atlas=str(save_atlas) if save_atlas else None,
                     calibration_is_independently_validated=False)
-    (output/'repository.diff').write_text(subprocess.check_output(['git','diff','--','project','CMakeLists.txt','src/LocalMapping.cc','src/Tracking.cc','src/System.cc','src/Map.cc','src/MapPoint.cc','src/Atlas.cc','src/KeyFrame.cc','include/Map.h'],cwd=repo,text=True))
+    (output/'repository.diff').write_text(subprocess.check_output(['git','diff','--','project','CMakeLists.txt','src/LocalMapping.cc','src/Tracking.cc','src/System.cc','src/Map.cc','src/MapPoint.cc','src/Atlas.cc','src/KeyFrame.cc','include/Map.h','include/Frame.h','include/System.h','include/Tracking.h'],cwd=repo,text=True))
     # Also retain new adapter sources, which are not part of git diff until committed.
     source_copy = output/'adapter_sources'
     source_copy.mkdir()
     for name in ('IrtspImuAdapter.h', 'IrtspImuAdapter.cc', 'run_irtsp_replay.py', 'prepare_irtsp_settings.py'):
         shutil.copyfile(repo/'project'/('dataset' if name.endswith(('.h', '.cc')) else 'tools')/name, source_copy/name)
     shutil.copyfile(repo/'include/TrajectoryReference.h', source_copy/'TrajectoryReference.h')
+    if args.mask_cache or args.semantic_model:
+        shutil.copytree(repo/'project/filtering', source_copy/'filtering',
+                        ignore=shutil.ignore_patterns('__pycache__'))
     manifest_path = output/'run_info.json'
     manifest_path.write_text(json.dumps(manifest,indent=2)+'\n')
     print('Running '+args.sensor+' replay. Log: '+str(output/'run.log'), flush=True)

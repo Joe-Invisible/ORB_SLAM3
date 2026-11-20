@@ -19,6 +19,7 @@
 
 #ifndef FRAME_H
 #define FRAME_H
+#include "project/filtering/FeatureMask.h"
 
 #include<vector>
 
@@ -62,10 +63,15 @@ public:
     Frame(const cv::Mat &imLeft, const cv::Mat &imRight, const double &timeStamp, ORBextractor* extractorLeft, ORBextractor* extractorRight, ORBVocabulary* voc, cv::Mat &K, cv::Mat &distCoef, const float &bf, const float &thDepth, GeometricCamera* pCamera,Frame* pPrevF = static_cast<Frame*>(NULL), const IMU::Calib &ImuCalib = IMU::Calib());
 
     // Constructor for RGB-D cameras.
-    Frame(const cv::Mat &imGray, const cv::Mat &imDepth, const double &timeStamp, ORBextractor* extractor,ORBVocabulary* voc, cv::Mat &K, cv::Mat &distCoef, const float &bf, const float &thDepth, GeometricCamera* pCamera,Frame* pPrevF = static_cast<Frame*>(NULL), const IMU::Calib &ImuCalib = IMU::Calib());
+    Frame(const cv::Mat& imGray, const cv::Mat& imDepth, const double& timeStamp,
+          ORBextractor* extractor, ORBVocabulary* voc, cv::Mat& K, cv::Mat& distCoef,
+          const float& bf, const float& thDepth, GeometricCamera* pCamera,
+          Frame* pPrevF = nullptr, const IMU::Calib& ImuCalib = IMU::Calib(),
+          const cv::Mat& exclusionMask = cv::Mat(), bool rejectMasked = true,
+          project_filtering::FeatureFilterStats* stats = nullptr);
 
     // Constructor for Monocular cameras.
-    Frame(const cv::Mat &imGray, const double &timeStamp, ORBextractor* extractor,ORBVocabulary* voc, GeometricCamera* pCamera, cv::Mat &distCoef, const float &bf, const float &thDepth, Frame* pPrevF = static_cast<Frame*>(NULL), const IMU::Calib &ImuCalib = IMU::Calib());
+    Frame(const cv::Mat &imGray, const double &timeStamp, ORBextractor* extractor,ORBVocabulary* voc, GeometricCamera* pCamera, cv::Mat &distCoef, const float &bf, const float &thDepth, Frame* pPrevF = static_cast<Frame*>(NULL), const IMU::Calib &ImuCalib = IMU::Calib(), const cv::Mat& exclusionMask = cv::Mat(), bool rejectMasked = true, project_filtering::FeatureFilterStats* stats = nullptr);
 
     // Destructor
     // ~Frame();

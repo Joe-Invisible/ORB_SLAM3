@@ -3,6 +3,8 @@
 
 #include "DatasetReader.h"
 #include "IrtspImuAdapter.h"
+#include "project/filtering/FilterConfig.h"
+#include <memory>
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -30,7 +32,8 @@ void stop(int) { running = 0; }
 
 enum SensorMode {
     SENSOR_MONO,
-    SENSOR_MONO_IMU
+    SENSOR_MONO_IMU,
+    SENSOR_RGBD
 };
 
 struct Args {
@@ -43,9 +46,25 @@ struct Args {
     bool realtime = true;
     bool viewer = true;
     bool irtsp = false;
+    bool absolute_timestamps = false;
+    project_filtering::FilterConfig filter;
     bool check_atlas = false;
     bool resave_atlas = false;
 };
+
+ORB_SLAM3::System::eSensor NativeSensor(SensorMode sensor) {
+    if (sensor == SENSOR_RGBD) {
+        return ORB_SLAM3::System::RGBD;
+    }
+    return sensor == SENSOR_MONO ? ORB_SLAM3::System::MONOCULAR : ORB_SLAM3::System::IMU_MONOCULAR;
+}
+
+const char* SensorName(SensorMode sensor) {
+    if (sensor == SENSOR_RGBD) {
+        return "RGB-D";
+    }
+    return sensor == SENSOR_MONO ? "monocular" : "monocular-inertial";
+}
 
 std::string joinPath(const std::string& a, const std::string& b) {
     if (a.empty()) return b;
@@ -77,8 +96,8 @@ Args parseArgs(int argc, char** argv) {
     if (argc < 4) {
         throw std::runtime_error(
             "Usage: orbslam_dataset_player VOCAB SETTINGS DATASET "
-            "[--sensor mono|mono-imu] [--realtime|--fast] "
-            "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--check-atlas|--resave-atlas]");
+            "[--sensor mono|mono-imu|rgbd] [--absolute-timestamps] [--realtime|--fast] "
+            "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--mask-cache DIR | --semantic-model FILE] [--observe-masks] [--check-atlas|--resave-atlas]");
     }
 
     Args a;
@@ -87,13 +106,19 @@ Args parseArgs(int argc, char** argv) {
     a.dataset = argv[3];
 
     for (int i = 4; i < argc; ++i) {
+        if (a.filter.consumeArgument(argc, argv, i)) {
+            continue;
+        }
         const std::string arg = argv[i];
         if (arg == "--sensor") {
-            if (++i >= argc) throw std::runtime_error("--sensor requires mono or mono-imu");
+            if (++i >= argc) throw std::runtime_error("--sensor requires mono, mono-imu or rgbd");
             const std::string mode = argv[i];
             if (mode == "mono") a.sensor = SENSOR_MONO;
             else if (mode == "mono-imu") a.sensor = SENSOR_MONO_IMU;
+            else if (mode == "rgbd") a.sensor = SENSOR_RGBD;
             else throw std::runtime_error("Unknown sensor mode: " + mode);
+        } else if (arg == "--absolute-timestamps") {
+            a.absolute_timestamps = true;
         } else if (arg == "--realtime") {
             a.realtime = true;
         } else if (arg == "--fast") {
@@ -115,6 +140,7 @@ Args parseArgs(int argc, char** argv) {
             throw std::runtime_error("Unknown argument: " + arg);
         }
     }
+    a.filter.validate();
     if (a.irtsp && a.sensor != SENSOR_MONO_IMU)
         throw std::runtime_error("The iRTSP IMU adapter requires --sensor mono-imu");
     if (a.check_atlas && a.resave_atlas)
@@ -145,7 +171,7 @@ int main(int argc, char** argv) {
             if (args.resave_atlas && (!saving || load.string() == save.string()))
                 throw std::runtime_error("--resave-atlas requires distinct load and save stems");
             ORB_SLAM3::System slam(args.vocabulary, args.settings,
-                args.sensor == SENSOR_MONO ? ORB_SLAM3::System::MONOCULAR : ORB_SLAM3::System::IMU_MONOCULAR, false);
+                NativeSensor(args.sensor), false);
             slam.Shutdown();
             std::cout << (args.resave_atlas ? "Atlas resave completed; no recording processed.\n" :
                           "Atlas load check passed; no recording processed or Atlas modified.\n");
@@ -189,7 +215,7 @@ int main(int argc, char** argv) {
                 "--sensor mono-imu requested, but this dataset has no IMU stream");
         }
 
-        const std::int64_t origin_ns =
+        const std::int64_t origin_ns = args.absolute_timestamps ? 0 :
             (args.sensor == SENSOR_MONO_IMU)
                 ? std::min(camera.front().timestamp_ns, imu.front().timestamp_ns)
                 : camera.front().timestamp_ns;
@@ -197,7 +223,7 @@ int main(int argc, char** argv) {
         std::cout << "Loaded " << camera.size() << " camera frames";
         if (!imu.empty()) std::cout << " and " << imu.size() << " IMU samples";
         std::cout << "\nSensor mode: "
-                  << (args.sensor == SENSOR_MONO ? "monocular" : "monocular-inertial")
+                  << SensorName(args.sensor)
                   << "\nPlayback: " << (args.realtime ? "realtime" : "fast/unthrottled")
                   << "\nTimestamp origin: " << origin_ns << " ns\n";
 
@@ -221,10 +247,18 @@ int main(int argc, char** argv) {
             if (!adapted) throw std::runtime_error("Failed writing adapted_imu.csv");
         }
 
-        const ORB_SLAM3::System::eSensor orb_sensor =
-            (args.sensor == SENSOR_MONO)
-                ? ORB_SLAM3::System::MONOCULAR
-                : ORB_SLAM3::System::IMU_MONOCULAR;
+        const ORB_SLAM3::System::eSensor orb_sensor = NativeSensor(args.sensor);
+
+        auto filter = args.filter.create();
+        std::ofstream filterLog;
+        if (filter) {
+            args.filter.writeMetadata(joinPath(args.output_dir, "filter_config.json"));
+            filterLog.open(joinPath(args.output_dir, "filtering.csv"));
+            if (!filterLog) {
+                throw std::runtime_error("Cannot write filtering.csv");
+            }
+            filterLog << "frame,source_timestamp_ns,detected,excluded,retained,mode,filter_ms\n";
+        }
 
         ORB_SLAM3::System slam(args.vocabulary, args.settings, orb_sensor, args.viewer);
 
@@ -254,6 +288,17 @@ int main(int argc, char** argv) {
             if (args.irtsp && (image.cols != expected_width || image.rows != expected_height))
                 throw std::runtime_error("Image dimensions disagree with calibrated iRTSP settings; restart landscape");
 
+            cv::Mat depth;
+            if (args.sensor == SENSOR_RGBD) {
+                if (camera[i].depth_filename.empty()) {
+                    throw std::runtime_error("RGB-D needs a depth_filename column in camera.csv");
+                }
+                depth = cv::imread(dataset.absolutePath(camera[i].depth_filename), cv::IMREAD_UNCHANGED);
+                if (depth.empty() || depth.size() != image.size() || depth.channels() != 1) {
+                    throw std::runtime_error("Depth must be readable, single-channel and registered to color");
+                }
+            }
+
             const double frame_time_s = secondsFrom(camera[i].timestamp_ns, origin_ns);
             imu_batch.clear();
 
@@ -272,7 +317,25 @@ int main(int argc, char** argv) {
             const std::chrono::steady_clock::time_point begin =
                 std::chrono::steady_clock::now();
 
-            if (args.sensor == SENSOR_MONO) {
+            if (filter) {
+                auto result = filter->process({image, camera[i].filename,
+                                               dataset.camera()[i].timestamp_ns});
+                const double filterMs = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - begin).count();
+                project_filtering::FeatureFilterStats stats;
+                if (args.sensor == SENSOR_RGBD) {
+                    slam.TrackRGBD(image, depth, frame_time_s, {}, image_path,
+                                   result.exclusionMask, !args.filter.observeOnly, &stats);
+                } else {
+                    slam.TrackMonocular(image, frame_time_s, imu_batch, image_path,
+                                        result.exclusionMask, !args.filter.observeOnly, &stats);
+                }
+                filterLog << i << ',' << dataset.camera()[i].timestamp_ns << ','
+                          << stats.detected << ',' << stats.excluded << ',' << stats.retained << ','
+                          << (args.filter.observeOnly ? "observe" : "reject") << ',' << filterMs << '\n';
+            } else if (args.sensor == SENSOR_RGBD) {
+                slam.TrackRGBD(image, depth, frame_time_s);
+            } else if (args.sensor == SENSOR_MONO) {
                 slam.TrackMonocular(image, frame_time_s);
             } else {
                 slam.TrackMonocular(image, frame_time_s, imu_batch);
@@ -285,9 +348,14 @@ int main(int argc, char** argv) {
             total_track_s += track_s;
             ++processed;
             statistics << i << ',' << dataset.camera()[i].timestamp_ns << ','
-                       << std::setprecision(12) << frame_time_s << ',' << imu_batch.size()
+                       << std::setprecision(17) << frame_time_s << ',' << imu_batch.size()
                        << ',' << slam.GetTrackingState() << ',' << track_s * 1000.0 << '\n';
-            if ((i + 1) % 30 == 0) statistics.flush();
+            if ((i + 1) % 30 == 0) {
+                statistics.flush();
+                if (filter) {
+                    filterLog.flush();
+                }
+            }
 
             if ((i + 1) % 30 == 0 || i + 1 == camera.size()) {
                 std::cout << "\rFrame " << (i + 1) << '/' << camera.size();
@@ -330,16 +398,19 @@ int main(int argc, char** argv) {
             std::ifstream keyframes(preview);
             if (keyframes.peek() == std::ifstream::traits_type::eof()) {
                 std::cerr << "Replay processed " << processed << " frames, but the final map has no keyframes. "
-                          << "Skipping trajectory export; visual-inertial tracking was not validated.\n";
+                          << "Skipping trajectory export; tracking was not validated.\n";
                 return 2;
             }
-            slam.SaveTrajectoryEuRoC(
-                joinPath(args.output_dir, "CameraTrajectory.txt"));
-            slam.SaveKeyFrameTrajectoryEuRoC(
-                joinPath(args.output_dir, "KeyFrameTrajectory.txt"));
+            if (args.sensor == SENSOR_RGBD) {
+                slam.SaveTrajectoryTUM(joinPath(args.output_dir, "CameraTrajectory.txt"));
+                slam.SaveKeyFrameTrajectoryTUM(joinPath(args.output_dir, "KeyFrameTrajectory.txt"));
+            } else {
+                slam.SaveTrajectoryEuRoC(joinPath(args.output_dir, "CameraTrajectory.txt"));
+                slam.SaveKeyFrameTrajectoryEuRoC(joinPath(args.output_dir, "KeyFrameTrajectory.txt"));
+            }
         }
 
-        std::cout << "Finished. Mean TrackMonocular time: "
+        std::cout << "Finished. Mean frame processing time: "
                   << std::fixed << std::setprecision(2)
                   << (1000.0 * total_track_s / static_cast<double>(std::max(std::size_t(1), processed)))
                   << " ms\nSaved trajectories under: " << args.output_dir << '\n';

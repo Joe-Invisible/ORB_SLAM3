@@ -157,7 +157,7 @@ Prior tools/results under `~/slam/imu_test/` include:
 - `iphone_imu.yaml`, `kalibr_recalibration/iphone_imu.yaml`, earlier calibration
   YAMLs/reports, and `overnight_imu.sh`.
 
-`overnight_imu.sh` records through `imu_sync_receiver.py`: SensorLog UDP on
+The retired SensorLog workflow recorded through `imu_sync_receiver.py`: UDP on
 port 5555, `gyroRotation*`, `accelerometerAcceleration*` converted from g to SI,
 and acceleration interpolated to gyro timestamps before saving `imu_synced`.
 The older preparation script maps that phone time to the PC camera clock with
@@ -165,6 +165,8 @@ an affine fit; none of that clock mapping is reused here. `allan_results0927.txt
 explicitly identifies `imu_synced_20260927_010431.csv`; `allan_new_results.txt`
 has the same 1,075,093-sample / three-hour count but does not itself name its input.
 The older output identifies `imu_synced_20260914_011035.csv` separately.
+`overnight_imu.sh` now defaults to the raw iRTSP receiver; the SensorLog-era
+receiver and manual video synchronization utilities were removed in cleanup.
 
 Those findings are useful historical comparisons, but equivalence to iRTSP RAW
 is not established. App configuration, sensor APIs/filtering and accel resampling

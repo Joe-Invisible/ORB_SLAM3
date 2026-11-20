@@ -19,6 +19,7 @@
 
 
 #include "System.h"
+#include "project/analysis/ReprojectionLogger.h"
 #include "Converter.h"
 #include "TrajectoryReference.h"
 #include <thread>
@@ -330,6 +331,16 @@ Sophus::SE3f System::TrackStereo(const cv::Mat &imLeft, const cv::Mat &imRight, 
 
 Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const double &timestamp, const vector<IMU::Point>& vImuMeas, string filename)
 {
+    return TrackRGBD(im, depthmap, timestamp, vImuMeas, filename, cv::Mat());
+}
+
+Sophus::SE3f System::TrackRGBD(const cv::Mat& im, const cv::Mat& depthmap,
+                              const double& timestamp, const vector<IMU::Point>& vImuMeas,
+                              string filename, const cv::Mat& exclusionMask,
+                              bool rejectMasked, project_filtering::FeatureFilterStats* stats)
+{
+    project_filtering::ValidateMask(exclusionMask, im.size());
+    cv::Mat maskToFeed = exclusionMask;
     if(mSensor!=RGBD  && mSensor!=IMU_RGBD)
     {
         cerr << "ERROR: you called TrackRGBD but input sensor was not set to RGBD." << endl;
@@ -344,6 +355,9 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
         imToFeed = resizedIm;
 
         cv::resize(depthmap,imDepthToFeed,settings_->newImSize());
+        if (!exclusionMask.empty()) {
+            cv::resize(exclusionMask, maskToFeed, settings_->newImSize(), 0, 0, cv::INTER_NEAREST);
+        }
     }
 
     // Check mode change
@@ -390,7 +404,8 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
         for(size_t i_imu = 0; i_imu < vImuMeas.size(); i_imu++)
             mpTracker->GrabImuData(vImuMeas[i_imu]);
 
-    Sophus::SE3f Tcw = mpTracker->GrabImageRGBD(imToFeed,imDepthToFeed,timestamp,filename);
+    Sophus::SE3f Tcw = mpTracker->GrabImageRGBD(imToFeed, imDepthToFeed, timestamp, filename,
+                                                   maskToFeed, rejectMasked, stats);
 
     unique_lock<mutex> lock2(mMutexState);
     mTrackingState = mpTracker->mState;
@@ -401,6 +416,13 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const
 
 Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, const vector<IMU::Point>& vImuMeas, string filename)
 {
+    return TrackMonocular(im,timestamp,vImuMeas,filename,cv::Mat());
+}
+
+Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, const vector<IMU::Point>& vImuMeas, string filename, const cv::Mat& exclusionMask, bool rejectMasked, project_filtering::FeatureFilterStats* stats)
+{
+    project_filtering::ValidateMask(exclusionMask, im.size());
+    cv::Mat maskToFeed = exclusionMask;
 
     {
         unique_lock<mutex> lock(mMutexReset);
@@ -419,6 +441,7 @@ Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, 
         cv::Mat resizedIm;
         cv::resize(im,resizedIm,settings_->newImSize());
         imToFeed = resizedIm;
+        if (!exclusionMask.empty()) cv::resize(exclusionMask,maskToFeed,settings_->newImSize(),0,0,cv::INTER_NEAREST);
     }
 
     // Check mode change
@@ -466,7 +489,7 @@ Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, 
         for(size_t i_imu = 0; i_imu < vImuMeas.size(); i_imu++)
             mpTracker->GrabImuData(vImuMeas[i_imu]);
 
-    Sophus::SE3f Tcw = mpTracker->GrabImageMonocular(imToFeed,timestamp,filename);
+    Sophus::SE3f Tcw = mpTracker->GrabImageMonocular(imToFeed,timestamp,filename,maskToFeed,rejectMasked,stats);
 
     unique_lock<mutex> lock2(mMutexState);
     mTrackingState = mpTracker->mState;
@@ -547,6 +570,7 @@ void System::Shutdown()
     if(mpViewer && mptViewer->get_id() != std::this_thread::get_id() && mptViewer->joinable())
         mptViewer->join();
     cout << "SLAM workers stopped." << endl;
+    project_analysis::LogFinalMapReprojection(*mpAtlas);
 
     if(!mStrSaveAtlasToFile.empty())
     {

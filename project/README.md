@@ -9,6 +9,7 @@ runtime/Atlas fixes. Project applications and utilities live here:
 | `dataset/` | Dataset reader/recorder and iRTSP IMU adapter |
 | `live/` | Native live interfaces and RTSP/SensorLog backends |
 | `tools/` | Python import, acquisition, validation, replay and calibration tools; `irtsp_io/` package |
+| [`filtering/`](filtering/README.md) | Optional monocular feature rejection and shared semantic mask contract |
 | `tests/` | Python and native project tests |
 | `config/` | iRTSP, SensorLog and older monocular configurations |
 | `analysis/` | Benchmark scripts and person-feature analysis |

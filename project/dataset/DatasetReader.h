@@ -7,6 +7,7 @@
 struct CameraSample {
     std::int64_t timestamp_ns;
     std::string filename;
+    std::string depth_filename; // Optional registered depth image for RGB-D replay.
 };
 
 struct ImuSample {

@@ -19,6 +19,7 @@
 
 #ifndef SYSTEM_H
 #define SYSTEM_H
+#include "project/filtering/FeatureMask.h"
 
 
 #include <unistd.h>
@@ -114,11 +115,19 @@ public:
     // Input depthmap: Float (CV_32F).
     // Returns the camera pose (empty if tracking fails).
     Sophus::SE3f TrackRGBD(const cv::Mat &im, const cv::Mat &depthmap, const double &timestamp, const vector<IMU::Point>& vImuMeas = vector<IMU::Point>(), string filename="");
+    // Exclusion uses registered color-image coordinates; depth pixels stay unchanged.
+    Sophus::SE3f TrackRGBD(const cv::Mat& im, const cv::Mat& depthmap,
+                          const double& timestamp, const vector<IMU::Point>& vImuMeas,
+                          string filename, const cv::Mat& exclusionMask,
+                          bool rejectMasked = true,
+                          project_filtering::FeatureFilterStats* stats = nullptr);
 
     // Proccess the given monocular frame and optionally imu data
     // Input images: RGB (CV_8UC3) or grayscale (CV_8U). RGB is converted to grayscale.
     // Returns the camera pose (empty if tracking fails).
     Sophus::SE3f TrackMonocular(const cv::Mat &im, const double &timestamp, const vector<IMU::Point>& vImuMeas = vector<IMU::Point>(), string filename="");
+    // Per-frame exclusion, shared by MONOCULAR and IMU_MONOCULAR.
+    Sophus::SE3f TrackMonocular(const cv::Mat &im, const double &timestamp, const vector<IMU::Point>& vImuMeas, string filename, const cv::Mat& exclusionMask, bool rejectMasked = true, project_filtering::FeatureFilterStats* stats = nullptr);
 
 
     // This stops local mapping thread (map building) and performs only camera tracking.

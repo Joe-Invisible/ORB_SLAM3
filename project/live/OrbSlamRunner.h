@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LiveTypes.h"
+#include "project/filtering/FrameFilter.h"
 
 #include <System.h>
 #include <Tracking.h>
@@ -25,6 +26,7 @@ public:
     OrbSlamRunner(const OrbSlamRunner&) = delete;
     OrbSlamRunner& operator=(const OrbSlamRunner&) = delete;
 
+    void setFrameFilter(std::unique_ptr<project_filtering::FrameFilter> filter, bool observeOnly = false);
     bool process(const LiveFrame& frame);
     void finish();
 
@@ -45,6 +47,8 @@ private:
                            double tracking_time_ms);
     void printSummary() const;
 
+    std::unique_ptr<project_filtering::FrameFilter> filter_;
+    bool observe_filter_ = false;
     LiveSensorMode sensor_;
     std::string output_dir_;
     std::unique_ptr<ORB_SLAM3::System> slam_;
