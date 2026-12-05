@@ -23,30 +23,28 @@
 #include <opencv2/core/core.hpp>
 #include <opencv2/features2d/features2d.hpp>
 
-#include "Viewer.h"
-#include "FrameDrawer.h"
 #include "Atlas.h"
-#include "LocalMapping.h"
-#include "LoopClosing.h"
 #include "Frame.h"
 #include "ORBVocabulary.h"
 #include "KeyFrameDatabase.h"
 #include "ORBextractor.h"
-#include "MapDrawer.h"
-#include "System.h"
 #include "ImuTypes.h"
 #include "Settings.h"
 
 #include "GeometricCamera.h"
 
+#include <atomic>
 #include <mutex>
 #include <unordered_set>
+
+namespace project_filtering { class AsyncSemantics; }
 
 namespace ORB_SLAM3
 {
 
 class Viewer;
 class FrameDrawer;
+class MapDrawer;
 class Atlas;
 class LocalMapping;
 class LoopClosing;
@@ -74,8 +72,14 @@ public:
                               const double& timestamp, string filename,
                               const cv::Mat& exclusionMask = cv::Mat(),
                               bool rejectMasked = true,
-                              project_filtering::FeatureFilterStats* stats = nullptr);
-    Sophus::SE3f GrabImageMonocular(const cv::Mat &im, const double &timestamp, string filename, const cv::Mat& exclusionMask = cv::Mat(), bool rejectMasked = true, project_filtering::FeatureFilterStats* stats = nullptr);
+                              project_filtering::FeatureFilterStats* stats = nullptr,
+                              const cv::Mat* semanticImage = nullptr);
+    Sophus::SE3f GrabImageMonocular(const cv::Mat &im, const double &timestamp, string filename, const cv::Mat& exclusionMask = cv::Mat(), bool rejectMasked = true, project_filtering::FeatureFilterStats* stats = nullptr,
+                                   const cv::Mat* semanticImage = nullptr);
+
+    void SetAsyncSemantics(project_filtering::AsyncSemantics* worker);
+    bool AsyncSemanticsEnabled() const { return mbAsyncSemanticsEnabled.load(); }
+    cv::Mat LatestSegmentedKeyFrame() const;
 
     void GrabImuData(const IMU::Point &imuMeasurement);
 
@@ -200,6 +204,17 @@ protected:
 
     // Main tracking function. It is independent of the input sensor.
     void Track();
+
+    void SubmitSemanticKeyFrame(KeyFrame* keyframe, const cv::Mat& image);
+    void ApplySemanticResult(Map* map);
+    void InvalidateSemanticWork();
+
+    project_filtering::AsyncSemantics* mpAsyncSemantics = nullptr;
+    std::atomic<bool> mbAsyncSemanticsEnabled{false};
+    cv::Mat mCurrentSemanticImage;
+    cv::Mat mInitialSemanticImage;
+    bool mbHaveSemanticEvidence = false;
+    int mnDynamicLocalCandidates = 0;
 
     // Map initialization for stereo and RGB-D
     void StereoInitialization();

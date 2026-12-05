@@ -36,8 +36,20 @@ namespace ORB_SLAM3
     const int ORBmatcher::TH_LOW = 50;
     const int ORBmatcher::HISTO_LENGTH = 30;
 
-    ORBmatcher::ORBmatcher(float nnratio, bool checkOri): mfNNratio(nnratio), mbCheckOrientation(checkOri)
+    ORBmatcher::ORBmatcher(float nnratio, bool checkOri, PointSelection selection)
+        : mPointSelection(selection), mfNNratio(nnratio), mbCheckOrientation(checkOri)
     {
+    }
+
+    bool ORBmatcher::AcceptForTracking(MapPoint* point) const
+    {
+        using project_filtering::PointClassification;
+        if (mPointSelection == PointSelection::Any)
+            return true;
+        const auto classification = point->SemanticClassification();
+        if (mPointSelection == PointSelection::StaticOnly)
+            return classification == PointClassification::Static;
+        return classification != PointClassification::Dynamic;
     }
 
     int ORBmatcher::SearchByProjection(Frame &F, const vector<MapPoint*> &vpMapPoints, const float th, const bool bFarPoints, const float thFarPoints)
@@ -55,7 +67,7 @@ namespace ORB_SLAM3
             if(bFarPoints && pMP->mTrackDepth>thFarPoints)
                 continue;
 
-            if(pMP->isBad())
+            if(pMP->isBad() || !AcceptForTracking(pMP))
                 continue;
 
             if(pMP->mbTrackInView)
@@ -257,7 +269,7 @@ namespace ORB_SLAM3
                     if(!pMP)
                         continue;
 
-                    if(pMP->isBad())
+                    if(pMP->isBad() || !AcceptForTracking(pMP))
                         continue;
 
                     const cv::Mat &dKF= pKF->mDescriptors.row(realIdxKF);
@@ -1697,7 +1709,7 @@ namespace ORB_SLAM3
             MapPoint* pMP = LastFrame.mvpMapPoints[i];
             if(pMP)
             {
-                if(!LastFrame.mvbOutlier[i])
+                if(!LastFrame.mvbOutlier[i] && AcceptForTracking(pMP))
                 {
                     // Project
                     Eigen::Vector3f x3Dw = pMP->GetWorldPos();
@@ -1907,7 +1919,7 @@ namespace ORB_SLAM3
 
             if(pMP)
             {
-                if(!pMP->isBad() && !sAlreadyFound.count(pMP))
+                if(!pMP->isBad() && !sAlreadyFound.count(pMP) && AcceptForTracking(pMP))
                 {
                     //Project
                     Eigen::Vector3f x3Dw = pMP->GetWorldPos();

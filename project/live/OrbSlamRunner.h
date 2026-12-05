@@ -26,7 +26,8 @@ public:
     OrbSlamRunner(const OrbSlamRunner&) = delete;
     OrbSlamRunner& operator=(const OrbSlamRunner&) = delete;
 
-    void setFrameFilter(std::unique_ptr<project_filtering::FrameFilter> filter, bool observeOnly = false);
+    void setFrameFilter(std::unique_ptr<project_filtering::FrameFilter> filter,
+                        bool observeOnly = false, bool asyncSemantics = false);
     bool process(const LiveFrame& frame);
     void finish();
 

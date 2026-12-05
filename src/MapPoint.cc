@@ -213,6 +213,26 @@ int MapPoint::Observations()
     return nObs;
 }
 
+bool MapPoint::ObserveSemantic(unsigned long keyframe,
+                               project_filtering::SemanticObservation observation)
+{
+    MapPoint* point = this;
+    while (point)
+    {
+        unique_lock<mutex> lock(point->mMutexFeatures);
+        if (!point->mbBad)
+            return point->mSemanticBelief.observe(keyframe, observation);
+        point = point->mpReplaced;
+    }
+    return false;
+}
+
+project_filtering::PointClassification MapPoint::SemanticClassification()
+{
+    unique_lock<mutex> lock(mMutexFeatures);
+    return mSemanticBelief.classification();
+}
+
 void MapPoint::SetBadFlag()
 {
     map<KeyFrame*, tuple<int,int>> obs;
@@ -220,6 +240,7 @@ void MapPoint::SetBadFlag()
         unique_lock<mutex> lock1(mMutexFeatures);
         unique_lock<mutex> lock2(mMutexPos);
         mbBad=true;
+        mSemanticBelief = {};
         obs = mObservations;
         mObservations.clear();
     }
@@ -251,6 +272,7 @@ void MapPoint::Replace(MapPoint* pMP)
         return;
 
     int nvisible, nfound;
+    project_filtering::SemanticBelief semanticBelief;
     map<KeyFrame*,tuple<int,int>> obs;
     {
         unique_lock<mutex> lock1(mMutexFeatures);
@@ -261,6 +283,8 @@ void MapPoint::Replace(MapPoint* pMP)
         nvisible = mnVisible;
         nfound = mnFound;
         mpReplaced = pMP;
+        semanticBelief = std::move(mSemanticBelief);
+        mSemanticBelief = {};
     }
 
     for(map<KeyFrame*,tuple<int,int>>::iterator mit=obs.begin(), mend=obs.end(); mit!=mend; mit++)
@@ -290,6 +314,21 @@ void MapPoint::Replace(MapPoint* pMP)
             if(rightIndex != -1){
                 pKF->EraseMapPointMatch(rightIndex);
             }
+        }
+    }
+    // Keep the surviving point's vote when both points observed the same keyframe.
+    if (!semanticBelief.empty())
+    {
+        MapPoint* survivor = pMP;
+        while (survivor)
+        {
+            unique_lock<mutex> lock(survivor->mMutexFeatures);
+            if (!survivor->mbBad)
+            {
+                survivor->mSemanticBelief.merge(semanticBelief);
+                break;
+            }
+            survivor = survivor->mpReplaced;
         }
     }
     pMP->IncreaseFound(nfound);

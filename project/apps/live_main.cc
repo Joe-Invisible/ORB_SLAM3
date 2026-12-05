@@ -89,7 +89,8 @@ int main(int argc, char** argv) {
                 cfg.output_dir));
             if (frameFilter) {
                 cfg.filter.writeMetadata(cfg.output_dir + "/filter_config.json");
-                slam->setFrameFilter(std::move(frameFilter), cfg.filter.observeOnly);
+                slam->setFrameFilter(std::move(frameFilter), cfg.filter.observeOnly,
+                                     cfg.filter.asyncSemantics);
             }
         }
 

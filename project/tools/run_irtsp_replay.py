@@ -107,8 +107,13 @@ def main():
     p.add_argument('--filter-iou', type=float)
     p.add_argument('--filter-dilate', type=int)
     p.add_argument('--filter-threads', type=int)
-    p.add_argument('--observe-masks', action='store_true')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--observe-masks', action='store_true')
+    mode.add_argument('--async-semantics', action='store_true',
+                      help='Run native segmentation on keyframes and use persistent point beliefs')
     args = p.parse_args()
+    if args.async_semantics and not args.semantic_model:
+        p.error('--async-semantics requires --semantic-model')
     if args.observe_masks and not (args.mask_cache or args.semantic_model):
         p.error('--observe-masks requires --mask-cache or --semantic-model')
     if args.mask_cache:
@@ -161,6 +166,8 @@ def main():
         command += ['--' + name, str(value)]
     if args.observe_masks:
         command.append('--observe-masks')
+    if args.async_semantics:
+        command.append('--async-semantics')
     if args.sensor == 'mono-imu':
         command += ['--imu-adapter', 'irtsp']
     if not args.viewer:
@@ -186,12 +193,17 @@ def main():
     imu_init_debug = child_env.get('ORB_SLAM3_IMU_INIT_DEBUG') == '1'
     imu_pred_debug = child_env.get('ORB_SLAM3_IMU_PRED_DEBUG') == '1'
     mask_configuration = json.loads((args.mask_cache/'filter.json').read_text()) if args.mask_cache else None
+    mask_mode = 'off'
+    if args.async_semantics:
+        mask_mode = 'async-keyframes'
+    elif args.mask_cache or args.semantic_model:
+        mask_mode = 'observe' if args.observe_masks else 'reject'
     manifest = dict(mask_configuration=mask_configuration,
                     mask_cache=str(args.mask_cache) if args.mask_cache else None,
                     semantic_model=str(args.semantic_model) if args.semantic_model else None,
                     semantic_model_sha256=hashlib.sha256(args.semantic_model.read_bytes()).hexdigest() if args.semantic_model else None,
                     filter_options=filter_options,
-                    mask_mode=('observe' if args.observe_masks else 'reject') if (args.mask_cache or args.semantic_model) else 'off',
+                    mask_mode=mask_mode,
                     start_utc=datetime.now(timezone.utc).isoformat(), dataset=str(dataset),
                     settings_source=str(settings), settings_sha256=hashlib.sha256(settings.read_bytes()).hexdigest(),
                     command=command, git_revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip(),
@@ -205,7 +217,7 @@ def main():
                     load_atlas_sha256=hashlib.sha256(load_atlas.read_bytes()).hexdigest() if load_atlas else None,
                     save_atlas=str(save_atlas) if save_atlas else None,
                     calibration_is_independently_validated=False)
-    (output/'repository.diff').write_text(subprocess.check_output(['git','diff','--','project','CMakeLists.txt','src/LocalMapping.cc','src/Tracking.cc','src/System.cc','src/Map.cc','src/MapPoint.cc','src/Atlas.cc','src/KeyFrame.cc','include/Map.h','include/Frame.h','include/System.h','include/Tracking.h'],cwd=repo,text=True))
+    (output/'repository.diff').write_text(subprocess.check_output(['git','diff','--','project','CMakeLists.txt','src/LocalMapping.cc','src/Tracking.cc','src/System.cc','src/Map.cc','src/MapPoint.cc','src/Atlas.cc','src/KeyFrame.cc','src/ORBmatcher.cc','include/KeyFrame.h','include/MapPoint.h','include/ORBmatcher.h','include/Map.h','include/Frame.h','include/System.h','include/Tracking.h'],cwd=repo,text=True))
     # Also retain new adapter sources, which are not part of git diff until committed.
     source_copy = output/'adapter_sources'
     source_copy.mkdir()

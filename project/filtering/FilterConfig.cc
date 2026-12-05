@@ -30,6 +30,10 @@ float ParseFloat(const std::string& text) {
 
 bool FilterConfig::consumeArgument(int argc, char** argv, int& index) {
     const std::string option = argv[index];
+    if (option == "--async-semantics") {
+        asyncSemantics = true;
+        return true;
+    }
     if (option == "--observe-masks") {
         observeOnly = true;
         return true;
@@ -84,6 +88,9 @@ void FilterConfig::validate() const {
     if (observeOnly && !enabled()) {
         throw std::invalid_argument("--observe-masks requires a mask provider");
     }
+    if (asyncSemantics && (model.empty() || observeOnly)) {
+        throw std::invalid_argument("--async-semantics requires --semantic-model and excludes --observe-masks");
+    }
     if (hasInferenceOptions && model.empty()) {
         throw std::invalid_argument("--filter-* options require --semantic-model; cached policy is already fixed");
     }
@@ -116,7 +123,16 @@ void FilterConfig::writeMetadata(const std::string& path, int imageCount,
     }
     output << "convention" << "0=eligible,255=excluded"
            << "coordinates" << "original distorted BGR image"
-           << "mode" << (observeOnly ? "observe" : "reject");
+           << "mode" << (asyncSemantics ? "async-keyframes" : (observeOnly ? "observe" : "reject"));
+    if (asyncSemantics) {
+        output << "queue" << "one in flight, newest pending, newest completed"
+               << "result_expiry" << "source keyframe and map validity"
+               << "masked_likelihood_ratio" << 4.0
+               << "background_likelihood_ratio" << (1.0 / 1.5)
+               << "minimum_masked_keyframes" << 2
+               << "minimum_observed_keyframes" << 2
+               << "dynamic_threshold" << 0.8 << "static_threshold" << 0.35;
+    }
     if (!maskCache.empty()) {
         output << "backend" << "cached" << "cache" << maskCache
                << "cache_metadata_sha256" << FileSha256(maskCache + "/filter.json");
@@ -138,6 +154,7 @@ std::string FilterUsage() {
     return
         "  --mask-cache DIR           Use frame-bound cached masks\n"
         "  --semantic-model FILE      Run native CPU ONNX segmentation per frame\n"
+        "  --async-semantics          Apply native masks to map points from selected keyframes\n"
         "  --observe-masks            Classify features without rejection\n"
         "  --filter-classes 0,2       COCO class IDs (default: 0/person)\n"
         "  --filter-confidence X      Confidence threshold (default: 0.20)\n"

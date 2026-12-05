@@ -97,7 +97,7 @@ Args parseArgs(int argc, char** argv) {
         throw std::runtime_error(
             "Usage: orbslam_dataset_player VOCAB SETTINGS DATASET "
             "[--sensor mono|mono-imu|rgbd] [--absolute-timestamps] [--realtime|--fast] "
-            "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--mask-cache DIR | --semantic-model FILE] [--observe-masks] [--check-atlas|--resave-atlas]");
+            "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--mask-cache DIR | --semantic-model FILE] [--observe-masks|--async-semantics] [--check-atlas|--resave-atlas]");
     }
 
     Args a;
@@ -253,6 +253,8 @@ int main(int argc, char** argv) {
         std::ofstream filterLog;
         if (filter) {
             args.filter.writeMetadata(joinPath(args.output_dir, "filter_config.json"));
+        }
+        if (filter && !args.filter.asyncSemantics) {
             filterLog.open(joinPath(args.output_dir, "filtering.csv"));
             if (!filterLog) {
                 throw std::runtime_error("Cannot write filtering.csv");
@@ -261,6 +263,9 @@ int main(int argc, char** argv) {
         }
 
         ORB_SLAM3::System slam(args.vocabulary, args.settings, orb_sensor, args.viewer);
+        if (args.filter.asyncSemantics) {
+            slam.EnableAsyncSemantics(std::move(filter), args.output_dir);
+        }
 
         std::size_t imu_index = 0;
         if (args.sensor == SENSOR_MONO_IMU && !args.irtsp) {

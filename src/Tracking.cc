@@ -18,9 +18,15 @@
 
 
 #include "Tracking.h"
+#include "project/filtering/AsyncSemantics.h"
 
 #include "ORBmatcher.h"
 #include "FrameDrawer.h"
+#include "LocalMapping.h"
+#include "LoopClosing.h"
+#include "MapDrawer.h"
+#include "System.h"
+#include "Viewer.h"
 #include "Converter.h"
 #include "G2oTypes.h"
 #include "Optimizer.h"
@@ -1525,7 +1531,8 @@ Sophus::SE3f Tracking::GrabImageStereo(const cv::Mat &imRectLeft, const cv::Mat 
 Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat& imRGB, const cv::Mat& imD,
                                     const double& timestamp, string filename,
                                     const cv::Mat& exclusionMask, bool rejectMasked,
-                                    project_filtering::FeatureFilterStats* stats)
+                                    project_filtering::FeatureFilterStats* stats,
+                                    const cv::Mat* semanticImage)
 {
     mImGray = imRGB;
     cv::Mat imDepth = imD;
@@ -1564,13 +1571,19 @@ Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat& imRGB, const cv::Mat& imD,
     vdORBExtract_ms.push_back(mCurrentFrame.mTimeORB_Ext);
 #endif
 
+    if (semanticImage)
+        mCurrentSemanticImage = *semanticImage;
     Track();
+    mCurrentSemanticImage.release();
 
     return mCurrentFrame.GetPose();
 }
 
 
-Sophus::SE3f Tracking::GrabImageMonocular(const cv::Mat &im, const double &timestamp, string filename, const cv::Mat& exclusionMask, bool rejectMasked, project_filtering::FeatureFilterStats* stats)
+Sophus::SE3f Tracking::GrabImageMonocular(const cv::Mat& im, const double& timestamp,
+                                          string filename, const cv::Mat& exclusionMask,
+                                          bool rejectMasked, project_filtering::FeatureFilterStats* stats,
+                                          const cv::Mat* semanticImage)
 {
     mImGray = im;
     if(mImGray.channels()==3)
@@ -1616,7 +1629,10 @@ Sophus::SE3f Tracking::GrabImageMonocular(const cv::Mat &im, const double &times
 #endif
 
     lastID = mCurrentFrame.mnId;
+    if (semanticImage)
+        mCurrentSemanticImage = *semanticImage;
     Track();
+    mCurrentSemanticImage.release();
 
     return mCurrentFrame.GetPose();
 }
@@ -1875,6 +1891,79 @@ void Tracking::ResetFrameIMU()
 }
 
 
+void Tracking::SetAsyncSemantics(project_filtering::AsyncSemantics* worker)
+{
+    mpAsyncSemantics = worker;
+    mbAsyncSemanticsEnabled.store(worker != nullptr);
+}
+
+cv::Mat Tracking::LatestSegmentedKeyFrame() const
+{
+    if (!AsyncSemanticsEnabled())
+        return {};
+    return mpAsyncSemantics->latestPreview();
+}
+
+void Tracking::SubmitSemanticKeyFrame(KeyFrame* keyframe, const cv::Mat& image)
+{
+    if (mpAsyncSemantics)
+    {
+        mpAsyncSemantics->submit(
+            {keyframe->GetMap()->GetId(), keyframe->mnId, keyframe->mnFrameId, keyframe->mTimeStamp},
+            image, mImGray.size(), keyframe->mvKeys);
+    }
+}
+
+void Tracking::ApplySemanticResult(Map* map)
+{
+    auto result = mpAsyncSemantics->takeResult();
+    if (!result)
+        return;
+    if (result->input.map != map->GetId() || map->IsBad())
+    {
+        mpAsyncSemantics->report(*result, "map_changed");
+        return;
+    }
+
+    // A regular keyframe may still be waiting in LocalMapping's queue. Resolve
+    // by identity under the map-update lock and keep one result for the next frame.
+    bool newerKeyFrameExists = false;
+    for (KeyFrame* keyframe : map->GetAllKeyFrames())
+    {
+        if (keyframe->mnId == result->input.keyframe)
+        {
+            int updated = 0;
+            int dynamic = 0;
+            if (keyframe->mnFrameId == result->input.frame && keyframe->GetMap() == map &&
+                keyframe->ApplySemanticObservations(std::move(result->observations), updated, dynamic))
+            {
+                mbHaveSemanticEvidence = true;
+                mpAsyncSemantics->report(*result, "applied", mCurrentFrame.mnId, updated, dynamic);
+            }
+            else
+            {
+                mpAsyncSemantics->report(*result, "invalid_keyframe");
+            }
+            return;
+        }
+        newerKeyFrameExists |= keyframe->mnId > result->input.keyframe;
+    }
+
+    if (newerKeyFrameExists)
+        mpAsyncSemantics->report(*result, "invalid_keyframe");
+    else
+        mpAsyncSemantics->deferResult(std::move(result));
+}
+
+void Tracking::InvalidateSemanticWork()
+{
+    if (mpAsyncSemantics)
+    {
+        mpAsyncSemantics->invalidate();
+        mInitialSemanticImage.release();
+    }
+}
+
 void Tracking::Track()
 {
 
@@ -1968,6 +2057,9 @@ void Tracking::Track()
 
     // Get Map Mutex -> Map cannot be changed
     unique_lock<mutex> lock(pCurrentMap->mMutexMapUpdate);
+
+    if (mpAsyncSemantics)
+        ApplySemanticResult(pCurrentMap);
 
     mbMapUpdated = false;
 
@@ -2506,6 +2598,7 @@ void Tracking::StereoInitialization()
 
         //cout << "Active map: " << mpAtlas->GetCurrentMap()->GetId() << endl;
 
+        SubmitSemanticKeyFrame(pKFini, mCurrentSemanticImage);
         mpLocalMapper->InsertKeyFrame(pKFini);
 
         mLastFrame = Frame(mCurrentFrame);
@@ -2539,6 +2632,8 @@ void Tracking::MonocularInitialization()
         {
 
             mInitialFrame = Frame(mCurrentFrame);
+            if (mpAsyncSemantics)
+                mInitialSemanticImage = mCurrentSemanticImage.clone();
             mLastFrame = Frame(mCurrentFrame);
             mvbPrevMatched.resize(mCurrentFrame.mvKeysUn.size());
             for(size_t i=0; i<mCurrentFrame.mvKeysUn.size(); i++)
@@ -2704,6 +2799,9 @@ void Tracking::CreateInitialMapMonocular()
     }
 
 
+    SubmitSemanticKeyFrame(pKFini, mInitialSemanticImage);
+    mInitialSemanticImage.release();
+    SubmitSemanticKeyFrame(pKFcur, mCurrentSemanticImage);
     mpLocalMapper->InsertKeyFrame(pKFini);
     mpLocalMapper->InsertKeyFrame(pKFcur);
     mpLocalMapper->mFirstTs=pKFcur->mTimeStamp;
@@ -2745,6 +2843,7 @@ void Tracking::CreateInitialMapMonocular()
 
 void Tracking::CreateMapInAtlas()
 {
+    InvalidateSemanticWork();
     mnLastInitFrameId = mCurrentFrame.mnId;
     mpAtlas->CreateNewMap();
     if (mSensor==System::IMU_STEREO || mSensor == System::IMU_MONOCULAR || mSensor == System::IMU_RGBD)
@@ -2808,10 +2907,19 @@ bool Tracking::TrackReferenceKeyFrame()
 
     // We perform first an ORB matching with the reference keyframe
     // If enough matches are found we setup a PnP solver
-    ORBmatcher matcher(0.7,true);
+    using Selection = ORBmatcher::PointSelection;
     vector<MapPoint*> vpMapPointMatches;
-
-    int nmatches = matcher.SearchByBoW(mpReferenceKF,mCurrentFrame,vpMapPointMatches);
+    int nmatches = 0;
+    if (mbHaveSemanticEvidence)
+    {
+        ORBmatcher staticMatcher(0.7, true, Selection::StaticOnly);
+        nmatches = staticMatcher.SearchByBoW(mpReferenceKF, mCurrentFrame, vpMapPointMatches);
+    }
+    if (nmatches < 20)
+    {
+        ORBmatcher matcher(0.7, true, mbHaveSemanticEvidence ? Selection::NonDynamic : Selection::Any);
+        nmatches = matcher.SearchByBoW(mpReferenceKF, mCurrentFrame, vpMapPointMatches);
+    }
 
     if(nmatches<15)
     {
@@ -2937,7 +3045,8 @@ void Tracking::UpdateLastFrame()
 
 bool Tracking::TrackWithMotionModel()
 {
-    ORBmatcher matcher(0.9,true);
+    using Selection = ORBmatcher::PointSelection;
+    ORBmatcher matcher(0.9, true, mbHaveSemanticEvidence ? Selection::NonDynamic : Selection::Any);
 
     // Update last frame pose according to its reference keyframe
     // Create "visual odometry" points if in Localization Mode
@@ -2967,7 +3076,17 @@ bool Tracking::TrackWithMotionModel()
     else
         th=15;
 
-    int nmatches = matcher.SearchByProjection(mCurrentFrame,mLastFrame,th,mSensor==System::MONOCULAR || mSensor==System::IMU_MONOCULAR);
+    const bool mono = mSensor == System::MONOCULAR || mSensor == System::IMU_MONOCULAR;
+    int nmatches = 0;
+    if (mbHaveSemanticEvidence)
+    {
+        ORBmatcher staticMatcher(0.9, true, Selection::StaticOnly);
+        nmatches = staticMatcher.SearchByProjection(mCurrentFrame, mLastFrame, th, mono);
+        if (nmatches < 20)
+            std::fill(mCurrentFrame.mvpMapPoints.begin(), mCurrentFrame.mvpMapPoints.end(), nullptr);
+    }
+    if (nmatches < 20)
+        nmatches = matcher.SearchByProjection(mCurrentFrame, mLastFrame, th, mono);
 
     // If few matches, uses a wider window search
     if(nmatches<20)
@@ -2975,7 +3094,7 @@ bool Tracking::TrackWithMotionModel()
         Verbose::PrintMess("Not enough matches, wider window search!!", Verbose::VERBOSITY_NORMAL);
         fill(mCurrentFrame.mvpMapPoints.begin(),mCurrentFrame.mvpMapPoints.end(),static_cast<MapPoint*>(NULL));
 
-        nmatches = matcher.SearchByProjection(mCurrentFrame,mLastFrame,2*th,mSensor==System::MONOCULAR || mSensor==System::IMU_MONOCULAR);
+        nmatches = matcher.SearchByProjection(mCurrentFrame, mLastFrame, 2*th, mono);
         Verbose::PrintMess("Matches with wider search: " + to_string(nmatches), Verbose::VERBOSITY_NORMAL);
 
     }
@@ -3039,6 +3158,26 @@ bool Tracking::TrackLocalMap()
 
     UpdateLocalMap();
     SearchLocalPoints();
+
+    if (mpAsyncSemantics)
+    {
+        using project_filtering::PointClassification;
+        int staticPoints = 0, unknownPoints = 0, dynamicPoints = 0;
+        for (MapPoint* point : mCurrentFrame.mvpMapPoints)
+        {
+            if (!point)
+                continue;
+            switch (point->SemanticClassification())
+            {
+                case PointClassification::Static: ++staticPoints; break;
+                case PointClassification::Unknown: ++unknownPoints; break;
+                case PointClassification::Dynamic: ++dynamicPoints; break;
+            }
+        }
+        mpAsyncSemantics->reportTracking(mCurrentFrame.mnId, mCurrentFrame.mTimeStamp,
+                                         staticPoints, unknownPoints, dynamicPoints,
+                                         mnDynamicLocalCandidates);
+    }
 
     // TOO check outliers before PO
     int aux1 = 0, aux2=0;
@@ -3465,6 +3604,7 @@ void Tracking::CreateNewKeyFrame()
     }
 
 
+    SubmitSemanticKeyFrame(pKF, mCurrentSemanticImage);
     mpLocalMapper->InsertKeyFrame(pKF);
 
     mpLocalMapper->SetNotStop(false);
@@ -3475,18 +3615,30 @@ void Tracking::CreateNewKeyFrame()
 
 void Tracking::SearchLocalPoints()
 {
+    using project_filtering::PointClassification;
+    mnDynamicLocalCandidates = 0;
+    int staticMatches = 0;
+    std::vector<MapPoint*> staticCandidates;
+    std::vector<MapPoint*> unknownCandidates;
+
     // Do not search map points already matched
     for(vector<MapPoint*>::iterator vit=mCurrentFrame.mvpMapPoints.begin(), vend=mCurrentFrame.mvpMapPoints.end(); vit!=vend; vit++)
     {
         MapPoint* pMP = *vit;
         if(pMP)
         {
-            if(pMP->isBad())
+            const auto classification = mbHaveSemanticEvidence
+                ? pMP->SemanticClassification() : PointClassification::Unknown;
+            if (pMP->isBad() || classification == PointClassification::Dynamic)
             {
-                *vit = static_cast<MapPoint*>(NULL);
+                if (classification == PointClassification::Dynamic)
+                    ++mnDynamicLocalCandidates;
+                *vit = nullptr;
             }
             else
             {
+                if (classification == PointClassification::Static)
+                    ++staticMatches;
                 pMP->IncreaseVisible();
                 pMP->mnLastFrameSeen = mCurrentFrame.mnId;
                 pMP->mbTrackInView = false;
@@ -3506,6 +3658,19 @@ void Tracking::SearchLocalPoints()
             continue;
         if(pMP->isBad())
             continue;
+        const auto classification = mbHaveSemanticEvidence
+            ? pMP->SemanticClassification() : PointClassification::Unknown;
+        if (classification == PointClassification::Dynamic)
+        {
+            ++mnDynamicLocalCandidates;
+            continue;
+        }
+        if (mbHaveSemanticEvidence)
+        {
+            auto& candidates = classification == PointClassification::Static
+                ? staticCandidates : unknownCandidates;
+            candidates.push_back(pMP);
+        }
         // Project (this fills MapPoint variables for matching)
         if(mCurrentFrame.isInFrustum(pMP,0.5))
         {
@@ -3522,7 +3687,8 @@ void Tracking::SearchLocalPoints()
     int searchThreshold = -1; // No projection search when nToMatch is zero.
     if(nToMatch>0)
     {
-        ORBmatcher matcher(0.8);
+        using Selection = ORBmatcher::PointSelection;
+        ORBmatcher matcher(0.8, true, mbHaveSemanticEvidence ? Selection::NonDynamic : Selection::Any);
         int th = 1;
         if(mSensor==System::RGBD || mSensor==System::IMU_RGBD)
             th=3;
@@ -3546,7 +3712,21 @@ void Tracking::SearchLocalPoints()
             th=15; // 15
 
         searchThreshold = th;
-        projectionMatches = matcher.SearchByProjection(mCurrentFrame, mvpLocalMapPoints, th, mpLocalMapper->mbFarPoints, mpLocalMapper->mThFarPoints);
+        const auto project = [&](const std::vector<MapPoint*>& candidates) {
+            return matcher.SearchByProjection(mCurrentFrame, candidates, th,
+                                              mpLocalMapper->mbFarPoints, mpLocalMapper->mThFarPoints);
+        };
+        if (mbHaveSemanticEvidence)
+        {
+            projectionMatches = project(staticCandidates);
+            // Leave room for outliers and for the stricter tracking thresholds.
+            if (staticMatches + projectionMatches < 60)
+                projectionMatches += project(unknownCandidates);
+        }
+        else
+        {
+            projectionMatches = project(mvpLocalMapPoints);
+        }
     }
 
     if(mSensor == System::IMU_MONOCULAR && mpAtlas->isImuInitialized())
@@ -3778,7 +3958,9 @@ bool Tracking::Relocalization()
 
     // We perform first an ORB matching with each candidate
     // If enough matches are found we setup a PnP solver
-    ORBmatcher matcher(0.75,true);
+    using Selection = ORBmatcher::PointSelection;
+    const auto selection = mbHaveSemanticEvidence ? Selection::NonDynamic : Selection::Any;
+    ORBmatcher matcher(0.75, true, selection);
 
     vector<MLPnPsolver*> vpMLPnPsolvers;
     vpMLPnPsolvers.resize(nKFs);
@@ -3817,7 +3999,7 @@ bool Tracking::Relocalization()
     // Alternatively perform some iterations of P4P RANSAC
     // Until we found a camera pose supported by enough inliers
     bool bMatch = false;
-    ORBmatcher matcher2(0.9,true);
+    ORBmatcher matcher2(0.9, true, selection);
 
     while(nCandidates>0 && !bMatch)
     {
@@ -3931,6 +4113,8 @@ bool Tracking::Relocalization()
 
 void Tracking::Reset(bool bLocMap)
 {
+    InvalidateSemanticWork();
+    mbHaveSemanticEvidence = false;
     Verbose::PrintMess("System Reseting", Verbose::VERBOSITY_NORMAL);
 
     if(mpViewer)
@@ -3992,6 +4176,7 @@ void Tracking::Reset(bool bLocMap)
 
 void Tracking::ResetActiveMap(bool bLocMap)
 {
+    InvalidateSemanticWork();
     Verbose::PrintMess("Active map Reseting", Verbose::VERBOSITY_NORMAL);
     if(mpViewer)
     {

@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
         }
         config.validate();
         if (source.empty() || output.empty() || config.model.empty() ||
-            !config.maskCache.empty() || config.observeOnly) {
+            !config.maskCache.empty() || config.observeOnly || config.asyncSemantics) {
             throw std::invalid_argument(Usage());
         }
         source = AbsoluteExistingPath(source);

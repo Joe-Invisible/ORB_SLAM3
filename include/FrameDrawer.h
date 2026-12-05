@@ -61,6 +61,8 @@ protected:
     int N;
     vector<cv::KeyPoint> mvCurrentKeys,mvCurrentKeysRight;
     vector<bool> mvbMap, mvbVO;
+    bool mbSemanticColors = false;
+    std::vector<project_filtering::PointClassification> mvFeatureSemantics;
     bool mbOnlyTracking;
     int mnTracked, mnTrackedVO;
     vector<cv::KeyPoint> mvIniKeys;

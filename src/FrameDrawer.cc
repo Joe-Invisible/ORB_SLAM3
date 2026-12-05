@@ -18,6 +18,7 @@
 
 #include "FrameDrawer.h"
 #include "Tracking.h"
+#include "project/filtering/SemanticColors.h"
 #include "project/analysis/ReprojectionLogger.h"
 
 #include <opencv2/core/core.hpp>
@@ -30,6 +31,17 @@
 
 namespace ORB_SLAM3
 {
+
+namespace
+{
+
+cv::Scalar FeatureSemanticColor(project_filtering::PointClassification classification)
+{
+    const auto color = project_filtering::ColorForPoint(classification);
+    return cv::Scalar(color.blue, color.green, color.red);
+}
+
+} // namespace
 
 FrameDrawer::FrameDrawer(Atlas* pAtlas):both(false),mpAtlas(pAtlas)
 {
@@ -45,6 +57,8 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
     vector<int> vMatches; // Initialization: correspondeces with reference keypoints
     vector<cv::KeyPoint> vCurrentKeys; // KeyPoints in current frame
     vector<bool> vbVO, vbMap; // Tracked MapPoints in current frame
+    bool semanticColors;
+    std::vector<project_filtering::PointClassification> featureSemantics;
     vector<pair<cv::Point2f, cv::Point2f> > vTracks;
     int state; // Tracking state
     vector<float> vCurrentDepth;
@@ -72,6 +86,12 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
             mState=Tracking::NO_IMAGES_YET;
 
         mIm.copyTo(im);
+        semanticColors = mbSemanticColors;
+        if (semanticColors)
+        {
+            vCurrentKeys = mvCurrentKeys;
+            featureSemantics = mvFeatureSemantics;
+        }
 
         if(mState==Tracking::NOT_INITIALIZED)
         {
@@ -114,6 +134,14 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
 
     if(im.channels()<3) //this should be always true
         cvtColor(im,im,cv::COLOR_GRAY2BGR);
+
+    // Draw extracted features at their own image coordinates. Unassociated
+    // features have no point belief, and a delayed mask belongs to its keyframe.
+    if (semanticColors && state != Tracking::OK)
+    {
+        for (const auto& key : vCurrentKeys)
+            cv::circle(im, key.pt / imageScale, 1, cv::Scalar(160, 160, 160), -1);
+    }
 
     //Draw
     if(state==Tracking::NOT_INITIALIZED)
@@ -199,20 +227,23 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
                 // This is a match to a MapPoint in the map
                 if(vbMap[i])
                 {
-                    cv::rectangle(im,pt1,pt2,standardColor);
-                    cv::circle(im,point,2,standardColor,-1);
+                    const cv::Scalar color = semanticColors
+                        ? FeatureSemanticColor(featureSemantics[i]) : standardColor;
+                    cv::rectangle(im, pt1, pt2, color);
+                    cv::circle(im, point, 2, color, -1);
                     mnTracked++;
                 }
                 else // This is match to a "visual odometry" MapPoint created in the last frame
                 {
-                    cv::rectangle(im,pt1,pt2,odometryColor);
-                    cv::circle(im,point,2,odometryColor,-1);
+                    const cv::Scalar color = semanticColors ? cv::Scalar::all(160) : odometryColor;
+                    cv::rectangle(im, pt1, pt2, color);
+                    cv::circle(im, point, 2, color, -1);
                     mnTrackedVO++;
                 }
             }
         }
 
-                // DEBUG: show matched MapPoints rejected by tracking in red
+        // Mark geometric outliers separately from semantic classifications.
         for(const auto &kp : vOutlierKeys)
         {
             cv::Point2f p = kp.pt;
@@ -223,7 +254,7 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
             cv::drawMarker(
                 im,
                 p,
-                cv::Scalar(0,0,255),
+                semanticColors ? cv::Scalar(0,165,255) : cv::Scalar(0,0,255),
                 cv::MARKER_TILTED_CROSS,
                 8,
                 1
@@ -246,6 +277,25 @@ cv::Mat FrameDrawer::DrawFrame(float imageScale)
             cv::Scalar(255,255,255),
             1
         );
+    }
+
+    if (semanticColors)
+    {
+        using project_filtering::PointClassification;
+        int x = 8;
+        const int y = im.rows - 9;
+        const auto entry = [&](const char* label, const cv::Scalar& color) {
+            const int width = cv::getTextSize(label, cv::FONT_HERSHEY_PLAIN, 1, 1, nullptr).width;
+            cv::rectangle(im, cv::Point(x - 3, y - 13), cv::Point(x + width + 4, y + 4),
+                          cv::Scalar::all(20), -1);
+            cv::putText(im, label, {x, y}, cv::FONT_HERSHEY_PLAIN, 1, color, 1, cv::LINE_AA);
+            x += width + 12;
+        };
+        entry("Static", FeatureSemanticColor(PointClassification::Static));
+        entry("Unknown map point", FeatureSemanticColor(PointClassification::Unknown));
+        entry("Dynamic", FeatureSemanticColor(PointClassification::Dynamic));
+        entry("No map point", cv::Scalar::all(160));
+        entry("Geometric outlier", cv::Scalar(0, 165, 255));
     }
 
     cv::Mat imWithInfo;
@@ -478,6 +528,10 @@ void FrameDrawer::Update(Tracking *pTracker)
 
     mvbVO = vector<bool>(N,false);
     mvbMap = vector<bool>(N,false);
+    mbSemanticColors = pTracker->AsyncSemanticsEnabled();
+    mvFeatureSemantics.clear();
+    if (mbSemanticColors)
+        mvFeatureSemantics.resize(N, project_filtering::PointClassification::Unknown);
     mbOnlyTracking = pTracker->mbOnlyTracking;
 
     // Variables for the visualization.
@@ -523,6 +577,8 @@ void FrameDrawer::Update(Tracking *pTracker)
                     if(pMP->Observations()>0)
                     {
                         mvbMap[i]=true;
+                        if (mbSemanticColors)
+                            mvFeatureSemantics[i] = pMP->SemanticClassification();
                         nMapInliers++;
                     }
                     else

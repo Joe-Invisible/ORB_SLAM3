@@ -26,6 +26,7 @@
 #include "Converter.h"
 
 #include "SerializationUtils.h"
+#include "project/filtering/SemanticBelief.h"
 
 #include <opencv2/core/core.hpp>
 #include <mutex>
@@ -121,6 +122,9 @@ public:
 
     std::map<KeyFrame*,std::tuple<int,int>> GetObservations();
     int Observations();
+
+    bool ObserveSemantic(unsigned long keyframe, project_filtering::SemanticObservation observation);
+    project_filtering::PointClassification SemanticClassification();
 
     void AddObservation(KeyFrame* pKF,int idx);
     void EraseObservation(KeyFrame* pKF);
@@ -247,6 +251,7 @@ protected:
      // Mutex
      std::mutex mMutexPos;
      std::mutex mMutexFeatures;
+     project_filtering::SemanticBelief mSemanticBelief;
      std::mutex mMutexMap;
 
 };

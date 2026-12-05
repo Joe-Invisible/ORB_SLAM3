@@ -18,6 +18,7 @@
 
 #include "MapDrawer.h"
 #include "MapPoint.h"
+#include "project/filtering/SemanticColors.h"
 #include "KeyFrame.h"
 #include <pangolin/pangolin.h>
 #include <mutex>
@@ -132,21 +133,36 @@ bool MapDrawer::ParseViewerParamFile(cv::FileStorage &fSettings)
     return !b_miss_params;
 }
 
-void MapDrawer::DrawMapPoints()
+void MapDrawer::DrawMapPoints(bool semanticColors)
 {
     Map* pActiveMap = mpAtlas->GetCurrentMap();
     if(!pActiveMap)
         return;
 
     const vector<MapPoint*> &vpMPs = pActiveMap->GetAllMapPoints();
-    const vector<MapPoint*> &vpRefMPs = pActiveMap->GetReferenceMapPoints();
-
-    set<MapPoint*> spRefMPs(vpRefMPs.begin(), vpRefMPs.end());
-
     if(vpMPs.empty())
         return;
 
     glPointSize(mPointSize);
+    if (semanticColors)
+    {
+        glBegin(GL_POINTS);
+        for (MapPoint* point : vpMPs)
+        {
+            if (point->isBad())
+                continue;
+            const auto color = project_filtering::ColorForPoint(point->SemanticClassification());
+            const auto position = point->GetWorldPos();
+            glColor3ub(color.red, color.green, color.blue);
+            glVertex3f(position.x(), position.y(), position.z());
+        }
+        glEnd();
+        return;
+    }
+
+    const vector<MapPoint*> &vpRefMPs = pActiveMap->GetReferenceMapPoints();
+    set<MapPoint*> spRefMPs(vpRefMPs.begin(), vpRefMPs.end());
+
     glBegin(GL_POINTS);
     glColor3f(0.0,0.0,0.0);
 

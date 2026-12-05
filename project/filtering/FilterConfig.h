@@ -10,6 +10,7 @@ struct FilterConfig {
     std::string model;
     YoloFilterOptions yolo;
     bool observeOnly = false;
+    bool asyncSemantics = false;
     bool hasInferenceOptions = false;
 
     bool consumeArgument(int argc, char** argv, int& index);

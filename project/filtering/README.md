@@ -219,3 +219,53 @@ people, a room frame and an empty image. This checks implementation agreement,
 not segmentation accuracy or SLAM improvement. The square input differs from
 the Python `.pt` predictor's default rectangular optimization; use
 `rect=False, imgsz=640, retina_masks=True` for a like-for-like reference.
+
+## Asynchronous keyframe semantics
+
+Pass `--async-semantics --semantic-model MODEL.onnx` to `live_runner`,
+`orbslam_dataset_player`, or `run_irtsp_replay.py`. Live SLAM supports mono and
+mono-IMU. Native replay also supports RGB-D. This mode requires the native
+model and is mutually exclusive with `--observe-masks`. Use the same ONNX
+model and postprocessing settings in the synchronous comparison, omitting
+`--async-semantics`. Use `--realtime` when evaluating replay at camera cadence.
+
+Tracking submits keyframes to one inference worker. The queue keeps one
+in-flight job, one newest pending job, and one newest completed result.
+Completed masks are sampled at the source keyframe's distorted feature
+coordinates, using the same nearest-neighbor resize as synchronous masks.
+Results have no age cutoff. Reset or map changes invalidate work associated
+with the previous map. Each accepted keyframe retains the sampled labels so
+points triangulated later can use that observation.
+
+Each visible point starts with a neutral prior. A masked observation multiplies
+its motion odds by 4 and a background observation multiplies them by 2/3.
+After at least two distinct keyframes, a probability at or below 0.35
+classifies the point as static. A probability at or above 0.8 with at least
+two masked votes classifies it as dynamic. All other points remain unknown.
+These are semantic priors for the configured classes, including stationary
+instances. Failed inference gives no evidence. The belief is separate from
+mask sampling and matching, allowing future geometric evidence to enter the
+point-level fusion policy.
+
+Tracking excludes dynamic points from association and prefers static support
+in the reference, motion-model, and local-map paths. Unknowns are available
+during bootstrap and when static support is sparse. Point evidence persists
+across frames within the running Atlas, including point replacement. Atlas
+save/load retains the existing format and loaded points start unknown. The
+gate leaves point lifecycle and bundle adjustment under the existing mapper.
+
+`semantic_keyframes.csv` records queue drops, applied and invalid results,
+inference time, application age, and point updates. `semantic_tracking.csv`
+records local-map matches by classification and skipped dynamic candidates.
+Use the existing tracking CSV for state and frame-processing latency.
+
+With the viewer enabled, green points are static, blue points are unknown,
+and red points are dynamic. Current-frame features inherit their associated
+map point's color. Features without an established map point are gray, and
+orange crosses mark geometric outliers. Delayed masks apply in the source
+keyframe's coordinates.
+
+The panel beside the current frame shows the latest successful segmentation
+overlaid on its source keyframe. The keyframe and source frame IDs identify
+the image independently of the current tracking frame. The preview can update
+before its mask has been applied to the map.

@@ -37,7 +37,10 @@ namespace ORB_SLAM3
     {
     public:
 
-        ORBmatcher(float nnratio=0.6, bool checkOri=true);
+        enum class PointSelection { Any, NonDynamic, StaticOnly };
+
+        ORBmatcher(float nnratio=0.6, bool checkOri=true,
+                   PointSelection selection=PointSelection::Any);
 
         // Computes the Hamming distance between two ORB descriptors
         static int DescriptorDistance(const cv::Mat &a, const cv::Mat &b);
@@ -98,6 +101,9 @@ namespace ORB_SLAM3
 
         void ComputeThreeMaxima(std::vector<int>* histo, const int L, int &ind1, int &ind2, int &ind3);
 
+        bool AcceptForTracking(MapPoint* point) const;
+
+        PointSelection mPointSelection;
         float mfNNratio;
         bool mbCheckOrientation;
     };

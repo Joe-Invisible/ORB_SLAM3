@@ -58,6 +58,7 @@ src/ORBextractor.cc
 src/ORBmatcher.cc
 src/FrameDrawer.cc
 project/analysis/ReprojectionLogger.cc
+project/filtering/AsyncSemantics.cc
 src/Converter.cc
 src/MapPoint.cc
 src/KeyFrame.cc
@@ -517,3 +518,7 @@ set_target_properties(test_rgbd_feature_mask PROPERTIES RUNTIME_OUTPUT_DIRECTORY
 
 add_executable(test_reprojection_error EXCLUDE_FROM_ALL project/tests/test_reprojection_error.cc)
 set_target_properties(test_reprojection_error PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_async_semantics EXCLUDE_FROM_ALL project/tests/test_async_semantics.cc)
+target_link_libraries(test_async_semantics ${PROJECT_NAME})
+set_target_properties(test_async_semantics PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

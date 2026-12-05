@@ -298,6 +298,8 @@ void KeyFrame::AddMapPoint(MapPoint *pMP, const size_t &idx)
 {
     unique_lock<mutex> lock(mMutexFeatures);
     mvpMapPoints[idx]=pMP;
+    if (pMP && idx < mvSemanticObservations.size())
+        pMP->ObserveSemantic(mnId, mvSemanticObservations[idx]);
 }
 
 void KeyFrame::EraseMapPointMatch(const int &idx)
@@ -320,7 +322,31 @@ void KeyFrame::EraseMapPointMatch(MapPoint* pMP)
 
 void KeyFrame::ReplaceMapPointMatch(const int &idx, MapPoint* pMP)
 {
-    mvpMapPoints[idx]=pMP;
+    AddMapPoint(pMP, idx);
+}
+
+bool KeyFrame::ApplySemanticObservations(
+    std::vector<project_filtering::SemanticObservation> observations, int& updated, int& dynamic)
+{
+    // Serialize publication with point association, including late triangulation.
+    std::unique_lock<std::mutex> connectionLock(mMutexConnections, std::defer_lock);
+    std::unique_lock<std::mutex> featureLock(mMutexFeatures, std::defer_lock);
+    std::lock(connectionLock, featureLock);
+    if (mbBad || !mvSemanticObservations.empty() || observations.size() != mvpMapPoints.size())
+        return false;
+
+    mvSemanticObservations = std::move(observations);
+    for (size_t i = 0; i < mvpMapPoints.size(); ++i)
+    {
+        MapPoint* point = mvpMapPoints[i];
+        if (point && point->ObserveSemantic(mnId, mvSemanticObservations[i]))
+        {
+            ++updated;
+            if (point->SemanticClassification() == project_filtering::PointClassification::Dynamic)
+                ++dynamic;
+        }
+    }
+    return true;
 }
 
 set<MapPoint*> KeyFrame::GetMapPoints()

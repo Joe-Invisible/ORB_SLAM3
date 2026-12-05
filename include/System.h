@@ -37,10 +37,11 @@
 #include "LoopClosing.h"
 #include "KeyFrameDatabase.h"
 #include "ORBVocabulary.h"
-#include "Viewer.h"
 #include "ImuTypes.h"
 #include "Settings.h"
 
+
+namespace project_filtering { class AsyncSemantics; class FrameFilter; }
 
 namespace ORB_SLAM3
 {
@@ -147,6 +148,10 @@ public:
     // It waits until all threads have finished.
     // This function must be called before saving the trajectory.
     void Shutdown();
+
+    // Configure before submitting the first frame.
+    void EnableAsyncSemantics(std::unique_ptr<project_filtering::FrameFilter> filter,
+                              const std::string& outputDir);
     bool isShutDown();
 
     // Save camera trajectory in the TUM RGB-D dataset format.
@@ -228,6 +233,7 @@ private:
     // It also decides when to insert a new keyframe, create some new MapPoints and
     // performs relocalization if tracking fails.
     Tracking* mpTracker;
+    std::shared_ptr<project_filtering::AsyncSemantics> mpAsyncSemantics;
 
     // Local Mapper. It manages the local map and performs local bundle adjustment.
     LocalMapping* mpLocalMapper;

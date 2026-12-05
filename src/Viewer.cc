@@ -313,7 +313,7 @@ void Viewer::Run()
         if(menuShowKeyFrames || menuShowGraph || menuShowInertialGraph || menuShowOptLba)
             mpMapDrawer->DrawKeyFrames(menuShowKeyFrames,menuShowGraph, menuShowInertialGraph, menuShowOptLba);
         if(menuShowPoints)
-            mpMapDrawer->DrawMapPoints();
+            mpMapDrawer->DrawMapPoints(mpTracker->AsyncSemanticsEnabled());
 
         pangolin::FinishFrame();
 
@@ -323,6 +323,26 @@ void Viewer::Run()
         if(both){
             cv::Mat imRight = mpFrameDrawer->DrawRightFrame(trackedImageScale);
             cv::hconcat(im,imRight,toShow);
+        }
+        else if (mpTracker->AsyncSemanticsEnabled())
+        {
+            cv::Mat panel(im.size(), im.type(), cv::Scalar::all(25));
+            const cv::Mat preview = mpTracker->LatestSegmentedKeyFrame();
+            if (preview.empty())
+            {
+                cv::putText(panel, "Waiting for the first segmented keyframe", {8, 25},
+                            cv::FONT_HERSHEY_PLAIN, 1.1, cv::Scalar::all(240), 1, cv::LINE_AA);
+            }
+            else
+            {
+                const double scale = std::min(static_cast<double>(panel.cols) / preview.cols,
+                                              static_cast<double>(panel.rows) / preview.rows);
+                const cv::Size size(cvRound(preview.cols * scale), cvRound(preview.rows * scale));
+                const cv::Rect region((panel.cols - size.width) / 2,
+                                      (panel.rows - size.height) / 2, size.width, size.height);
+                cv::resize(preview, panel(region), size, 0, 0, cv::INTER_AREA);
+            }
+            cv::hconcat(im, panel, toShow);
         }
         else{
             toShow = im;

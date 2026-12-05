@@ -31,6 +31,7 @@
 
 #include "GeometricCamera.h"
 #include "SerializationUtils.h"
+#include "project/filtering/SemanticBelief.h"
 
 #include <mutex>
 
@@ -254,6 +255,8 @@ public:
     void ReplaceMapPointMatch(const int &idx, MapPoint* pMP);
     std::set<MapPoint*> GetMapPoints();
     std::vector<MapPoint*> GetMapPointMatches();
+    bool ApplySemanticObservations(std::vector<project_filtering::SemanticObservation> observations,
+                                   int& updated, int& dynamic);
     int TrackedMapPoints(const int &minObs);
     MapPoint* GetMapPoint(const size_t &idx);
 
@@ -447,6 +450,7 @@ protected:
 
     // MapPoints associated to keypoints
     std::vector<MapPoint*> mvpMapPoints;
+    std::vector<project_filtering::SemanticObservation> mvSemanticObservations;
     // For save relation without pointer, this is necessary for save/load function
     std::vector<long long int> mvBackupMapPointsId;
 

@@ -19,6 +19,7 @@
 
 
 #include "System.h"
+#include "project/filtering/AsyncSemantics.h"
 #include "project/analysis/ReprojectionLogger.h"
 #include "Converter.h"
 #include "TrajectoryReference.h"
@@ -405,7 +406,8 @@ Sophus::SE3f System::TrackRGBD(const cv::Mat& im, const cv::Mat& depthmap,
             mpTracker->GrabImuData(vImuMeas[i_imu]);
 
     Sophus::SE3f Tcw = mpTracker->GrabImageRGBD(imToFeed, imDepthToFeed, timestamp, filename,
-                                                   maskToFeed, rejectMasked, stats);
+                                               maskToFeed, rejectMasked, stats,
+                                               mpAsyncSemantics ? &im : nullptr);
 
     unique_lock<mutex> lock2(mMutexState);
     mTrackingState = mpTracker->mState;
@@ -489,7 +491,9 @@ Sophus::SE3f System::TrackMonocular(const cv::Mat &im, const double &timestamp, 
         for(size_t i_imu = 0; i_imu < vImuMeas.size(); i_imu++)
             mpTracker->GrabImuData(vImuMeas[i_imu]);
 
-    Sophus::SE3f Tcw = mpTracker->GrabImageMonocular(imToFeed,timestamp,filename,maskToFeed,rejectMasked,stats);
+    Sophus::SE3f Tcw = mpTracker->GrabImageMonocular(imToFeed, timestamp, filename,
+                                                    maskToFeed, rejectMasked, stats,
+                                                    mpAsyncSemantics ? &im : nullptr);
 
     unique_lock<mutex> lock2(mMutexState);
     mTrackingState = mpTracker->mState;
@@ -538,6 +542,19 @@ void System::ResetActiveMap()
     mbResetActiveMap = true;
 }
 
+void System::EnableAsyncSemantics(std::unique_ptr<project_filtering::FrameFilter> filter,
+                                  const std::string& outputDir)
+{
+    if (mSensor != MONOCULAR && mSensor != IMU_MONOCULAR && mSensor != RGBD && mSensor != IMU_RGBD)
+        throw std::invalid_argument("Async semantics requires monocular or RGB-D input");
+    if (mpAsyncSemantics || mpTracker->mState != Tracking::NO_IMAGES_YET)
+        throw std::logic_error("Enable async semantics once, before the first frame");
+
+    mpAsyncSemantics = std::make_shared<project_filtering::AsyncSemantics>(
+        std::move(filter), outputDir, mpViewer != nullptr);
+    mpTracker->SetAsyncSemantics(mpAsyncSemantics.get());
+}
+
 void System::Shutdown()
 {
     {
@@ -546,6 +563,9 @@ void System::Shutdown()
     }
 
     cout << "Shutdown" << endl;
+
+    if (mpAsyncSemantics)
+        mpAsyncSemantics->stop();
 
     mpLocalMapper->RequestFinish();
     mpLoopCloser->RequestFinish();
