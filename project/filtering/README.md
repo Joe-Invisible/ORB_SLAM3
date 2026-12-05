@@ -49,7 +49,7 @@ cmake --build build --target generate_semantic_masks orbslam_dataset_player live
 only the existing OpenCV/OpenSSL dependencies. Requesting native inference in
 such a build produces an explicit error.
 
-The local model is `../model_assets/person_features/yolo11n-seg.onnx`.
+The local model is `../model_assets/segmentation/yolo11n-seg.onnx`.
 Accepted exports are static FP32 batch-1 YOLOv8/YOLO11 segmentation models with
 raw `[1,4+classes+mask_channels,anchors]` and `[1,mask_channels,H,W]` outputs,
 plus Ultralytics `task=segment` metadata. Incompatible/dynamic/end-to-end/NMS
@@ -63,7 +63,7 @@ Export using the existing weights:
 ```bash
 YOLO_AUTOINSTALL=false ../person-seg-env/bin/python - <<'PY'
 from ultralytics import YOLO
-YOLO('../model_assets/person_features/yolo11n-seg.pt').export(
+YOLO('../model_assets/segmentation/yolo11n-seg.pt').export(
     format='onnx', imgsz=640, batch=1, dynamic=False, half=False,
     nms=False, simplify=False, opset=17, device='cpu')
 PY
@@ -83,7 +83,7 @@ skipping. CPU throughput is not assumed sufficient for live camera cadence.
 ```bash
 project/apps/generate_semantic_masks ../datasets/acc_check_2_vi_ready \
   --output ../datasets/acc_check_2_person_masks \
-  --semantic-model ../model_assets/person_features/yolo11n-seg.onnx \
+  --semantic-model ../model_assets/segmentation/yolo11n-seg.onnx \
   --filter-classes 0 --filter-confidence 0.20 --filter-dilate 2
 ```
 
@@ -144,7 +144,7 @@ they do not demonstrate real-time segmentation performance.
 For direct native inference during replay, replace `--mask-cache DIR` with:
 
 ```bash
---semantic-model ../model_assets/person_features/yolo11n-seg.onnx --filter-threads 2
+--semantic-model ../model_assets/segmentation/yolo11n-seg.onnx --filter-threads 2
 ```
 
 The Python wrapper only launches C++; it does not run the model. Both providers
@@ -189,7 +189,7 @@ cd "$run"
   "$repo/Vocabulary/ORBvoc.txt" "$repo/Examples/RGB-D/TUM3.yaml" \
   /home/joe/slam/datasets/freiburg3_walking_xyz_rgbd_ready \
   --sensor rgbd --absolute-timestamps --no-viewer --output-dir "$run" \
-  --semantic-model /home/joe/slam/model_assets/person_features/yolo11n-seg.onnx
+  --semantic-model /home/joe/slam/model_assets/segmentation/yolo11n-seg.onnx
 ```
 
 Omit `--no-viewer` for Pangolin. The mask is inferred for every replayed frame,

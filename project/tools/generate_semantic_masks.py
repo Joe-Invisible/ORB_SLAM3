@@ -53,7 +53,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('source', type=Path, help='Converted dataset or TUM rgb directory')
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--model', type=Path, default=Path(__file__).resolve().parents[3]/'model_assets/person_features/yolo11n-seg.pt')
+    p.add_argument('--model', type=Path, default=Path(__file__).resolve().parents[3]/'model_assets/segmentation/yolo11n-seg.pt')
     p.add_argument('--classes', type=int, nargs='+', default=[0], help='Model class IDs; COCO 0=person')
     p.add_argument('--confidence', type=float, default=.20)
     p.add_argument('--dilate', type=int, default=2)

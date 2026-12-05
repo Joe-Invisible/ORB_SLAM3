@@ -36,7 +36,7 @@ tracking logs, trajectories, PLY clouds and reusable Atlas.
 
 Historical outputs moved to
 `/home/joe/slam/experiment_results/orb_legacy_20261102/`; models moved to
-`/home/joe/slam/model_assets/person_features/`. This relocates files rather than
+`/home/joe/slam/model_assets/segmentation/`. This relocates files rather than
 deleting them or reclaiming total disk space. New benchmark/native default
 outputs use the sibling `experiment_results/` directory; `SLAM_RESULTS_ROOT`
 overrides that default. The replay wrapper continues to require `--output`.

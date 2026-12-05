@@ -74,7 +74,7 @@ def parse_args():
     )
     p.add_argument(
         "--model",
-        default=str(Path(__file__).resolve().parents[4]/"model_assets/person_features/yolo11n-seg.pt"),
+        default=str(Path(__file__).resolve().parents[4]/"model_assets/segmentation/yolo11n-seg.pt"),
         help="Ultralytics segmentation model (default: yolo11n-seg.pt)",
     )
     p.add_argument(
