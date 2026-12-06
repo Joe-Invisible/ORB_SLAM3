@@ -77,7 +77,44 @@ and cropping to original-image boxes, matching `retina_masks=True`. It unions
 selected instances and dilates in original pixels. Defaults: class 0, confidence
 0.20, IoU 0.70, dilation radius 2, maximum 300 detections, two CPU threads.
 Every frame is processed synchronously; there is no stale-mask reuse or frame
-skipping. CPU throughput is not assumed sufficient for live camera cadence.
+skipping. See [Measured throughput](#measured-throughput) for camera-cadence
+timing on the development machine.
+
+A 320x320 export (`yolo11n-seg-320.onnx`) uses the same command with
+`imgsz=320`. The provider reads the input size from the model, so no other
+option changes.
+
+### Measured throughput
+
+Measured on 2026-12-06 on the WSL development machine (CPU only, ONNX Runtime
+1.23.2, 2 inference threads), replaying TUM `freiburg3_walking_xyz` RGB-D with
+`--realtime` (827 frames, median source period 32.2 ms, about 31 Hz). Class 0,
+confidence 0.20, IoU 0.70, dilation 2. Results are under
+`../experiment_results/realtime_check_20261206/`.
+
+| Run | Model input | Mode | Segmentation ms (median / p95 / max) | Frame processing ms (median / p95) | Frames over source period |
+|---|---|---|---|---|---|
+| `C_sync_frame_640` | 640x640 | synchronous, every frame | 92.5 / 112.1 / 145.8 | 112.2 / 132.3 | 826 / 826 |
+| `B_sync_frame_320` | 320x320 | synchronous, every frame | 20.7 / 26.8 / 42.9 | 38.7 / 49.5 | 693 / 826 |
+| `A_async_kf_320` | 320x320 | async, keyframes only | 19.2 median, 31.7 max | 14.2 / 18.1 | 0 / 826 |
+
+Synchronous rows report segmentation as `filter_ms`; the async row reports
+`inference_ms` from `semantic_keyframes.csv`. Frame processing is `track_ms`
+and includes synchronous segmentation.
+
+- At 640x640, inference alone takes about three source periods, so it cannot
+  run on every frame at camera rate.
+- At 320x320, inference alone fits within one source period (p95 26.8 ms
+  against 32.2 ms), so a per-frame segmentation worker can keep up.
+  Run in series with tracking, the combined cost (about 39 ms) still exceeds
+  the period. Per-frame 320 segmentation therefore needs to run on its own
+  thread, in parallel with tracking.
+- The async keyframe run kept tracking within the period on every frame.
+  Results were applied a median of 1 frame (38.8 ms) after their keyframe,
+  2 frames at most.
+
+These timings come from replay of one sequence on one machine. Live camera
+input with concurrent acquisition has not been timed.
 
 ### Instance labels
 
@@ -103,9 +140,10 @@ the provider did not segment instances: `NoFilter` and `CachedMaskFilter`
 return it, and the mask cache stores only exclusion masks. A provider that ran
 but detected nothing returns an all-zero label image with only the placeholder.
 
-Instance labels are produced but not yet consumed: synchronous rejection,
-asynchronous keyframe semantics and point beliefs still use only the
-exclusion mask.
+Synchronous rejection and point beliefs still use only the exclusion mask.
+Asynchronous semantics also samples instance labels at each frame's keypoints
+and passes them on as object observations (see
+[Object observations](#object-observations)).
 
 ## Native standalone generation
 
@@ -249,7 +287,7 @@ not segmentation accuracy or SLAM improvement. The square input differs from
 the Python `.pt` predictor's default rectangular optimization; use
 `rect=False, imgsz=640, retina_masks=True` for a like-for-like reference.
 
-## Asynchronous keyframe semantics
+## Asynchronous semantics
 
 Pass `--async-semantics --semantic-model MODEL.onnx` to `live_runner`,
 `orbslam_dataset_player`, or `run_irtsp_replay.py`. Live SLAM supports mono and
@@ -258,13 +296,30 @@ model and is mutually exclusive with `--observe-masks`. Use the same ONNX
 model and postprocessing settings in the synchronous comparison, omitting
 `--async-semantics`. Use `--realtime` when evaluating replay at camera cadence.
 
-Tracking submits keyframes to one inference worker. The queue keeps one
-in-flight job, one newest pending job, and one newest completed result.
-Completed masks are sampled at the source keyframe's distorted feature
-coordinates, using the same nearest-neighbor resize as synchronous masks.
-Results have no age cutoff. Reset or map changes invalidate work associated
-with the previous map. Each accepted keyframe retains the sampled labels so
-points triangulated later can use that observation.
+Tracking submits every frame to one inference worker before tracking it, so
+inference of a frame runs in parallel with its own tracking. Each frame's
+mask and instance labels are sampled at its distorted feature coordinates,
+using the same nearest-neighbor resize as synchronous masks. Tracking drains
+finished results at the start of each later frame, normally the next one.
+
+The worker processes frames in submission order. At most three frames wait
+behind the one in inference. When a fourth arrives, the oldest waiting frame
+that has not become a keyframe is dropped. If all waiting frames are
+keyframes, the oldest is dropped anyway, so latency stays bounded. A
+monocular initialization reference frame is protected in the same way.
+Reset or map changes discard work associated with the previous map.
+
+Keyframe semantics come from the same results. A keyframe is built from one
+frame (`KeyFrame::mnFrameId`) and shares its keypoints, so that frame's
+sampled mask applies to the keyframe directly. This happens even while the
+keyframe still waits in LocalMapping's queue. Each keyframe keeps the sampled
+labels, so points triangulated from it later also get its vote.
+
+This replaces the earlier keyframe-only queue (one in-flight keyframe, newest
+pending keyframe, newest completed result), which discarded some finished
+keyframe results. Runs before this change, such as `async_semantics_20261120`
+and `realtime_check_20261206/A_async_kf_320`, used that queue; commit 543e72c
+reproduces them.
 
 Each visible point starts with a neutral prior. A masked observation multiplies
 its motion odds by 4 and a background observation multiplies them by 2/3.
@@ -283,10 +338,18 @@ across frames within the running Atlas, including point replacement. Atlas
 save/load retains the existing format and loaded points start unknown. The
 gate leaves point lifecycle and bundle adjustment under the existing mapper.
 
-`semantic_keyframes.csv` records queue drops, applied and invalid results,
-inference time, application age, and point updates. `semantic_tracking.csv`
-records local-map matches by classification and skipped dynamic candidates.
-Use the existing tracking CSV for state and frame-processing latency.
+`semantic_frames.csv` has one row per submitted frame: status (`segmented`,
+`dropped_overload`, `inference_failed`, `map_changed`, `shutdown`), the
+keyframe built from it, inference time, age at delivery, delivery frame,
+tracking state, and counts of instances, instance-labelled features and
+labelled features with a map point match. Keyframe rows (`keyframe` >= 0)
+give the keyframe-only subset of the same stream.
+
+`semantic_keyframes.csv` keeps its columns. Its status is `applied`,
+`invalid_keyframe`, `map_changed`, `shutdown`, or the frame status when the
+source frame was dropped or failed. `semantic_tracking.csv` records local-map
+matches by classification and skipped dynamic candidates. Use the existing
+tracking CSV for state and frame-processing latency.
 
 With the viewer enabled, green points are static, blue points are unknown,
 and red points are dynamic. Current-frame features inherit their associated
@@ -295,6 +358,50 @@ orange crosses mark geometric outliers. Delayed masks apply in the source
 keyframe's coordinates.
 
 The panel beside the current frame shows the latest successful segmentation
-overlaid on its source keyframe. The keyframe and source frame IDs identify
-the image independently of the current tracking frame. The preview can update
-before its mask has been applied to the map.
+overlaid on its source frame, with the frame ID and instance count. The
+preview can update before its mask has been applied to the map.
+
+### Object observations
+
+`project/object/ObjectFrameObservation.h` defines the per-frame input for
+object tracking. Each segmented frame is joined with a snapshot of its own
+tracking result, taken when `Track()` returned for that frame:
+
+- frame ID, timestamp, map ID, tracking state, pose `Tcw`, and the keyframe
+  built from the frame, if any;
+- the instance label image and instance table, in original image coordinates;
+- per keypoint: distorted and undistorted position, RGB-D depth, sampled
+  instance label, and the inlier map point match with its world position and
+  semantic classification.
+
+Pass an `ObjectObservationSink` to `System::SetObjectObservationSink` after
+`EnableAsyncSemantics` and before the first frame. Observations arrive in
+increasing frame order, one frame behind tracking when inference keeps up.
+`consume()` runs on the tracking thread under the map-update lock, so a sink
+should enqueue and return. Dropped or failed frames are not delivered.
+Pose and point positions are not updated by later optimization.
+
+Measured on 2026-12-06 with the same TUM `freiburg3_walking_xyz` RGB-D
+replay and settings as in [Measured throughput](#measured-throughput), with
+the 320x320 model (results under
+`../experiment_results/per_frame_async_20261206/`):
+
+| Run | Frames segmented | Keyframes applied | Frames with instances | Instance-labelled features | Frame processing ms (median / p95) |
+|---|---|---|---|---|---|
+| `A_async_kf_320` (keyframe-only queue) | keyframes only | 348 / 372 | n/a | n/a | 14.2 / 18.1 |
+| `D_async_frame_320` (per frame) | 826 / 827 | 382 / 382 | 701 (329 of them keyframes) | 141,439 (73,823 on keyframes) | 18.1 / 25.1 |
+
+- Every result was delivered one frame after its source frame. Inference took
+  20.9 ms median and 34.4 ms max. Submission-to-delivery latency was 43.8 ms
+  median and 82.1 ms max. No frame was dropped, and the one `shutdown` row
+  is the final frame.
+- Frame processing rose by about 4 ms median from sharing the CPU with
+  inference, and stayed within the source period on every frame.
+- Instance-labelled features with a map point match come almost entirely
+  from keyframes (62,467 of 63,078). On ordinary frames, dynamic points are
+  excluded from association, and new points are created only at keyframes.
+  Object tracking on ordinary frames therefore relies on keypoints and
+  depth more than on map point identities.
+- ATE RMSE was 15.3 mm (per frame) against 17.0 mm (keyframe-only) in this
+  single run each (`compare_A_vs_D/`). Multi-threaded runs vary between
+  repetitions, so this difference is not established.

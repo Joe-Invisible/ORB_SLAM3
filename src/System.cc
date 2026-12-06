@@ -556,6 +556,13 @@ void System::EnableAsyncSemantics(std::unique_ptr<project_filtering::FrameFilter
     mpTracker->SetAsyncSemantics(mpAsyncSemantics.get());
 }
 
+void System::SetObjectObservationSink(std::shared_ptr<project_object::ObjectObservationSink> sink)
+{
+    if (!mpAsyncSemantics || mpTracker->mState != Tracking::NO_IMAGES_YET)
+        throw std::logic_error("Set the object observation sink after enabling async semantics, before the first frame");
+    mpTracker->SetObjectObservationSink(std::move(sink));
+}
+
 void System::Shutdown()
 {
     {

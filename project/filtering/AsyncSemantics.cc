@@ -2,6 +2,7 @@
 #include "SemanticColors.h"
 
 #include <opencv2/imgproc.hpp>
+#include <algorithm>
 #include <iomanip>
 #include <iostream>
 
@@ -9,8 +10,8 @@ namespace project_filtering {
 
 namespace {
 
-cv::Mat RenderKeyFramePreview(const cv::Mat& image, const cv::Mat& mask,
-                              const AsyncSemantics::KeyFrameInput& input) {
+cv::Mat RenderFramePreview(const cv::Mat& image, const cv::Mat& mask,
+                           const SemanticFrameResult& result) {
     cv::Mat bgr;
     if (image.channels() == 1) {
         cv::cvtColor(image, bgr, cv::COLOR_GRAY2BGR);
@@ -27,26 +28,61 @@ cv::Mat RenderKeyFramePreview(const cv::Mat& image, const cv::Mat& mask,
     cv::Mat preview;
     cv::copyMakeBorder(bgr, preview, headerHeight, 0, 0, 0, cv::BORDER_CONSTANT, cv::Scalar::all(25));
     tinted.copyTo(preview.rowRange(headerHeight, preview.rows), mask);
-    const auto label = "Latest segmented keyframe " + std::to_string(input.keyframe) +
-                       "  |  Source frame " + std::to_string(input.frame);
+
+    std::string label = "Latest segmented frame " + std::to_string(result.input.frame);
+    if (result.segmentation.available()) {
+        label += "  |  Instances " + std::to_string(result.segmentation.count());
+    }
     cv::putText(preview, label, {8, 20}, cv::FONT_HERSHEY_SIMPLEX, 0.47,
                 cv::Scalar::all(240), 1, cv::LINE_AA);
     return preview;
 }
 
+// Nearest-neighbour resize, matching the synchronous mask path.
+cv::Mat ToFeatureImageSize(const cv::Mat& image, cv::Size featureImageSize) {
+    if (image.size() == featureImageSize) {
+        return image;
+    }
+    cv::Mat resized;
+    cv::resize(image, resized, featureImageSize, 0, 0, cv::INTER_NEAREST);
+    return resized;
+}
+
+bool InsideImage(const cv::KeyPoint& key, const cv::Mat& image, int& x, int& y) {
+    if (!std::isfinite(key.pt.x) || !std::isfinite(key.pt.y)) {
+        return false;
+    }
+    x = cvRound(key.pt.x);
+    y = cvRound(key.pt.y);
+    return x >= 0 && x < image.cols && y >= 0 && y < image.rows;
+}
+
 }  // namespace
+
+const char* SemanticFrameStatusName(SemanticFrameStatus status) {
+    switch (status) {
+        case SemanticFrameStatus::Segmented: return "segmented";
+        case SemanticFrameStatus::InferenceFailed: return "inference_failed";
+        case SemanticFrameStatus::DroppedOverload: return "dropped_overload";
+    }
+    return "unknown";
+}
 
 AsyncSemantics::AsyncSemantics(std::unique_ptr<FrameFilter> filter, const std::string& outputDir,
                                bool previewEnabled)
     : filter_(std::move(filter)),
-      resultsLog_(outputDir + "/semantic_keyframes.csv"),
+      framesLog_(outputDir + "/semantic_frames.csv"),
+      keyframesLog_(outputDir + "/semantic_keyframes.csv"),
       trackingLog_(outputDir + "/semantic_tracking.csv"),
       previewEnabled_(previewEnabled) {
-    if (!filter_ || !resultsLog_ || !trackingLog_) {
+    if (!filter_ || !framesLog_ || !keyframesLog_ || !trackingLog_) {
         throw std::runtime_error("Cannot initialize async semantics and its CSV logs");
     }
-    resultsLog_ << "map,keyframe,source_frame,slam_timestamp_s,status,inference_ms,age_ms,"
-                   "applied_frame,age_frames,points_updated,dynamic_points_updated\n";
+    framesLog_ << "frame,slam_timestamp_s,status,keyframe,inference_ms,age_ms,"
+                  "delivered_frame,age_frames,tracked,features,instances,"
+                  "labelled_features,labelled_map_points\n";
+    keyframesLog_ << "map,keyframe,source_frame,slam_timestamp_s,status,inference_ms,age_ms,"
+                     "applied_frame,age_frames,points_updated,dynamic_points_updated\n";
     trackingLog_ << "frame,slam_timestamp_s,static_matches,unknown_matches,dynamic_matches,"
                     "dynamic_local_candidates_skipped\n";
     worker_ = std::thread(&AsyncSemantics::run, this);
@@ -56,7 +92,8 @@ AsyncSemantics::~AsyncSemantics() {
     stop();
 }
 
-void AsyncSemantics::submit(KeyFrameInput input, const cv::Mat& image, cv::Size featureImageSize,
+void AsyncSemantics::submit(SemanticFrameInput input, const cv::Mat& image,
+                            cv::Size featureImageSize,
                             const std::vector<cv::KeyPoint>& keypoints) {
     if (image.empty()) {
         return;
@@ -72,18 +109,82 @@ void AsyncSemantics::submit(KeyFrameInput input, const cv::Mat& image, cv::Size 
         if (stopping_) {
             return;
         }
-        if (pending_) {
-            writeResult(pending_->result, "superseded_pending", -1, 0, 0);
-        }
         job->generation = generation_;
-        pending_ = std::move(job);
+        pending_.push_back(std::move(job));
+        if (pending_.size() > MaxPendingFrames) {
+            dropForOverload();
+        }
     }
     wake_.notify_one();
 }
 
-std::unique_ptr<AsyncSemantics::Result> AsyncSemantics::takeResult() {
+AsyncSemantics::Job* AsyncSemantics::findJob(unsigned long frame) {
+    for (auto& job : pending_) {
+        if (job->result.input.frame == frame) {
+            return job.get();
+        }
+    }
+    if (inFlight_ && inFlight_->result.input.frame == frame) {
+        return inFlight_.get();
+    }
+    for (auto& job : finished_) {
+        if (job->result.input.frame == frame) {
+            return job.get();
+        }
+    }
+    return nullptr;
+}
+
+void AsyncSemantics::markKeyFrame(unsigned long frame, unsigned long map, unsigned long keyframe) {
     std::lock_guard<std::mutex> lock(mutex_);
-    return std::move(ready_);
+    Job* job = findJob(frame);
+    if (job) {
+        job->retained = true;
+        job->keyframe = static_cast<long>(keyframe);
+        job->map = map;
+    }
+}
+
+void AsyncSemantics::retain(unsigned long frame) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Job* job = findJob(frame);
+    if (job) {
+        job->retained = true;
+    }
+}
+
+void AsyncSemantics::dropForOverload() {
+    auto victim = std::find_if(pending_.begin(), pending_.end(),
+                               [](const std::unique_ptr<Job>& job) { return !job->retained; });
+    if (victim == pending_.end()) {
+        victim = pending_.begin();
+    }
+
+    std::unique_ptr<Job> job = std::move(*victim);
+    pending_.erase(victim);
+    job->result.status = SemanticFrameStatus::DroppedOverload;
+    job->image.release();
+    job->keypoints.clear();
+    finished_.push_back(std::move(job));
+}
+
+std::vector<SemanticFrameResult> AsyncSemantics::takeResults(unsigned long lastFrame) {
+    std::vector<SemanticFrameResult> results;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto job = finished_.begin();
+    while (job != finished_.end()) {
+        if ((*job)->result.input.frame <= lastFrame) {
+            results.push_back(std::move((*job)->result));
+            job = finished_.erase(job);
+        } else {
+            ++job;
+        }
+    }
+    std::sort(results.begin(), results.end(),
+              [](const SemanticFrameResult& a, const SemanticFrameResult& b) {
+                  return a.input.frame < b.input.frame;
+              });
+    return results;
 }
 
 cv::Mat AsyncSemantics::latestPreview() {
@@ -91,19 +192,17 @@ cv::Mat AsyncSemantics::latestPreview() {
     return latestPreview_;
 }
 
-void AsyncSemantics::deferResult(std::unique_ptr<Result> result) {
+void AsyncSemantics::reportFrame(const SemanticFrameResult& result, const char* status,
+                                 long deliveredFrame, const FrameSummary& summary) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (stopping_ || ready_) {
-        writeResult(*result, stopping_ ? "shutdown" : "superseded_result", -1, 0, 0);
-    } else {
-        ready_ = std::move(result);
-    }
+    writeFrameRow(result, status, deliveredFrame, summary);
 }
 
-void AsyncSemantics::report(const Result& result, const char* status, long appliedFrame,
-                            int updated, int dynamic) {
+void AsyncSemantics::reportKeyFrame(const SemanticFrameResult& result, unsigned long map,
+                                    unsigned long keyframe, const char* status,
+                                    long appliedFrame, int updated, int dynamic) {
     std::lock_guard<std::mutex> lock(mutex_);
-    writeResult(result, status, appliedFrame, updated, dynamic);
+    writeKeyFrameRow(result, map, keyframe, status, appliedFrame, updated, dynamic);
 }
 
 void AsyncSemantics::reportTracking(unsigned long frame, double timestamp, int staticPoints,
@@ -114,29 +213,60 @@ void AsyncSemantics::reportTracking(unsigned long frame, double timestamp, int s
                  << dynamicCandidates << '\n';
 }
 
-void AsyncSemantics::writeResult(const Result& result, const char* status, long appliedFrame,
-                                 int updated, int dynamic) {
-    const double age = std::chrono::duration<double, std::milli>(Clock::now() - result.submitted).count();
+void AsyncSemantics::writeFrameRow(const SemanticFrameResult& result, const char* status,
+                                   long deliveredFrame, const FrameSummary& summary) {
+    const double age =
+        std::chrono::duration<double, std::milli>(Clock::now() - result.submitted).count();
     const auto& input = result.input;
-    const long ageFrames = appliedFrame < 0 ? -1 : appliedFrame - static_cast<long>(input.frame);
-    resultsLog_ << input.map << ',' << input.keyframe << ',' << input.frame << ','
-                << std::setprecision(17) << input.timestamp << ',' << status << ','
-                << result.inferenceMs << ',' << age << ',' << appliedFrame << ',' << ageFrames
-                << ',' << updated << ',' << dynamic << '\n';
+    const long ageFrames =
+        deliveredFrame < 0 ? -1 : deliveredFrame - static_cast<long>(input.frame);
+    framesLog_ << input.frame << ',' << std::setprecision(17) << input.timestamp << ','
+               << status << ',' << summary.keyframe << ',' << result.inferenceMs << ','
+               << age << ',' << deliveredFrame << ',' << ageFrames << ','
+               << (summary.tracked ? 1 : 0) << ',' << summary.features << ','
+               << summary.instances << ',' << summary.labelledFeatures << ','
+               << summary.labelledMapPoints << '\n';
+}
+
+void AsyncSemantics::writeKeyFrameRow(const SemanticFrameResult& result, unsigned long map,
+                                      unsigned long keyframe, const char* status,
+                                      long appliedFrame, int updated, int dynamic) {
+    const double age =
+        std::chrono::duration<double, std::milli>(Clock::now() - result.submitted).count();
+    const auto& input = result.input;
+    const long ageFrames =
+        appliedFrame < 0 ? -1 : appliedFrame - static_cast<long>(input.frame);
+    keyframesLog_ << map << ',' << keyframe << ',' << input.frame << ','
+                  << std::setprecision(17) << input.timestamp << ',' << status << ','
+                  << result.inferenceMs << ',' << age << ',' << appliedFrame << ','
+                  << ageFrames << ',' << updated << ',' << dynamic << '\n';
+}
+
+// Logs a job that Tracking will never receive. Caller holds mutex_.
+void AsyncSemantics::discard(Job& job, const char* status) {
+    FrameSummary summary;
+    summary.keyframe = job.keyframe;
+    writeFrameRow(job.result, status, -1, summary);
+    if (job.keyframe >= 0) {
+        writeKeyFrameRow(job.result, job.map, static_cast<unsigned long>(job.keyframe),
+                         status, -1, 0, 0);
+    }
 }
 
 void AsyncSemantics::invalidate() {
     std::lock_guard<std::mutex> lock(mutex_);
     ++generation_;
     latestPreview_.release();
-    if (pending_) {
-        writeResult(pending_->result, "map_changed", -1, 0, 0);
-        pending_.reset();
+    for (auto& job : pending_) {
+        discard(*job, "map_changed");
     }
-    if (ready_) {
-        writeResult(*ready_, "map_changed", -1, 0, 0);
-        ready_.reset();
+    pending_.clear();
+    for (auto& job : finished_) {
+        discard(*job, "map_changed");
     }
+    finished_.clear();
+    // An in-flight job is discarded by the worker when it finishes, because
+    // its generation no longer matches.
 }
 
 void AsyncSemantics::stop() {
@@ -147,94 +277,120 @@ void AsyncSemantics::stop() {
             return;
         }
         stopping_ = true;
-        if (pending_) {
-            writeResult(pending_->result, "shutdown", -1, 0, 0);
-            pending_.reset();
+        for (auto& job : pending_) {
+            discard(*job, "shutdown");
         }
-        if (ready_) {
-            writeResult(*ready_, "shutdown", -1, 0, 0);
-            ready_.reset();
+        pending_.clear();
+        for (auto& job : finished_) {
+            discard(*job, "shutdown");
         }
+        finished_.clear();
     }
     wake_.notify_one();
     worker_.join();
     std::lock_guard<std::mutex> lock(mutex_);
-    resultsLog_.flush();
+    framesLog_.flush();
+    keyframesLog_.flush();
     trackingLog_.flush();
+}
+
+// Runs inference and samples both label images at the submitted keypoints.
+// Sets the status to Segmented or InferenceFailed.
+void AsyncSemantics::segment(Job& job, cv::Mat& originalMask) {
+    auto& result = job.result;
+    result.status = SemanticFrameStatus::InferenceFailed;
+
+    FilterResult output = filter_->process({job.image, {}, 0});
+    ValidateMask(output.exclusionMask, job.image.size());
+    if (output.exclusionMask.empty()) {
+        return;
+    }
+    if (previewEnabled_) {
+        originalMask = output.exclusionMask;
+    }
+
+    const cv::Mat mask = ToFeatureImageSize(output.exclusionMask, job.featureImageSize);
+    result.observations.reserve(job.keypoints.size());
+    for (const auto& key : job.keypoints) {
+        int x = 0;
+        int y = 0;
+        if (!InsideImage(key, mask, x, y)) {
+            result.observations.push_back(SemanticObservation::Unobserved);
+        } else if (mask.at<unsigned char>(y, x)) {
+            result.observations.push_back(SemanticObservation::Masked);
+        } else {
+            result.observations.push_back(SemanticObservation::Background);
+        }
+    }
+
+    if (output.instances.available()) {
+        const cv::Mat labels = ToFeatureImageSize(output.instances.labels, job.featureImageSize);
+        result.keypointInstances.reserve(job.keypoints.size());
+        for (const auto& key : job.keypoints) {
+            int x = 0;
+            int y = 0;
+            if (InsideImage(key, labels, x, y)) {
+                result.keypointInstances.push_back(labels.at<int>(y, x));
+            } else {
+                result.keypointInstances.push_back(-1);
+            }
+        }
+        result.segmentation = std::move(output.instances);
+    }
+
+    result.status = SemanticFrameStatus::Segmented;
 }
 
 void AsyncSemantics::run() {
     for (;;) {
-        std::unique_ptr<Job> job;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || pending_; });
+            wake_.wait(lock, [this] { return stopping_ || !pending_.empty(); });
             if (stopping_) {
                 return;
             }
-            job = std::move(pending_);
+            inFlight_ = std::move(pending_.front());
+            pending_.pop_front();
         }
 
-        auto& result = job->result;
+        // inFlight_ is only reassigned by this thread, so it can be used
+        // without the lock. Other threads touch only its protection fields.
+        Job& job = *inFlight_;
+        auto& result = job.result;
         const auto start = Clock::now();
-        bool success = false;
         cv::Mat originalMask;
         try {
-            cv::Mat mask = filter_->process({job->image, {}, 0}).exclusionMask;
-            ValidateMask(mask, job->image.size());
-            if (!mask.empty()) {
-                if (previewEnabled_) {
-                    originalMask = mask;
-                }
-                if (mask.size() != job->featureImageSize) {
-                    cv::resize(mask, mask, job->featureImageSize, 0, 0, cv::INTER_NEAREST);
-                }
-                result.observations.reserve(job->keypoints.size());
-                for (const auto& key : job->keypoints) {
-                    if (!std::isfinite(key.pt.x) || !std::isfinite(key.pt.y)) {
-                        result.observations.push_back(SemanticObservation::Unobserved);
-                        continue;
-                    }
-                    const int x = cvRound(key.pt.x);
-                    const int y = cvRound(key.pt.y);
-                    if (x < 0 || x >= mask.cols || y < 0 || y >= mask.rows) {
-                        result.observations.push_back(SemanticObservation::Unobserved);
-                    } else {
-                        result.observations.push_back(mask.at<unsigned char>(y, x)
-                            ? SemanticObservation::Masked : SemanticObservation::Background);
-                    }
-                }
-                success = true;
-            }
+            segment(job, originalMask);
         } catch (const std::exception& error) {
-            std::cerr << "Semantic inference failed on keyframe " << result.input.keyframe
+            result.status = SemanticFrameStatus::InferenceFailed;
+            std::cerr << "Semantic inference failed on frame " << result.input.frame
                       << ": " << error.what() << '\n';
         }
         result.inferenceMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 
         cv::Mat preview;
-        if (success && !originalMask.empty()) {
+        if (result.status == SemanticFrameStatus::Segmented && !originalMask.empty()) {
             try {
-                preview = RenderKeyFramePreview(job->image, originalMask, result.input);
+                preview = RenderFramePreview(job.image, originalMask, result);
             } catch (const cv::Exception& error) {
-                std::cerr << "Could not render keyframe " << result.input.keyframe
+                std::cerr << "Could not render frame " << result.input.frame
                           << ": " << error.what() << '\n';
             }
         }
+        job.image.release();
+        job.keypoints.clear();
 
         std::lock_guard<std::mutex> lock(mutex_);
-        if (stopping_ || generation_ != job->generation || !success) {
-            const char* status = stopping_ ? "shutdown" :
-                (generation_ != job->generation ? "map_changed" : "inference_failed");
-            writeResult(result, status, -1, 0, 0);
+        std::unique_ptr<Job> finished = std::move(inFlight_);
+        if (stopping_) {
+            discard(*finished, "shutdown");
+        } else if (generation_ != finished->generation) {
+            discard(*finished, "map_changed");
         } else {
-            if (ready_) {
-                writeResult(*ready_, "superseded_result", -1, 0, 0);
-            }
             if (!preview.empty()) {
                 latestPreview_ = std::move(preview);
             }
-            ready_ = std::make_unique<Result>(std::move(result));
+            finished_.push_back(std::move(finished));
         }
     }
 }

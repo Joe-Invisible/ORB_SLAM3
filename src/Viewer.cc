@@ -327,10 +327,10 @@ void Viewer::Run()
         else if (mpTracker->AsyncSemanticsEnabled())
         {
             cv::Mat panel(im.size(), im.type(), cv::Scalar::all(25));
-            const cv::Mat preview = mpTracker->LatestSegmentedKeyFrame();
+            const cv::Mat preview = mpTracker->LatestSegmentedFrame();
             if (preview.empty())
             {
-                cv::putText(panel, "Waiting for the first segmented keyframe", {8, 25},
+                cv::putText(panel, "Waiting for the first segmented frame", {8, 25},
                             cv::FONT_HERSHEY_PLAIN, 1.1, cv::Scalar::all(240), 1, cv::LINE_AA);
             }
             else

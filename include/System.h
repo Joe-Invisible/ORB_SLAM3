@@ -42,6 +42,7 @@
 
 
 namespace project_filtering { class AsyncSemantics; class FrameFilter; }
+namespace project_object { class ObjectObservationSink; }
 
 namespace ORB_SLAM3
 {
@@ -152,6 +153,8 @@ public:
     // Configure before submitting the first frame.
     void EnableAsyncSemantics(std::unique_ptr<project_filtering::FrameFilter> filter,
                               const std::string& outputDir);
+    // Requires async semantics. Configure before submitting the first frame.
+    void SetObjectObservationSink(std::shared_ptr<project_object::ObjectObservationSink> sink);
     bool isShutDown();
 
     // Save camera trajectory in the TUM RGB-D dataset format.

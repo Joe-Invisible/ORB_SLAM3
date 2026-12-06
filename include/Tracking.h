@@ -33,11 +33,16 @@
 
 #include "GeometricCamera.h"
 
+#include "project/object/ObjectFrameObservation.h"
+
 #include <atomic>
+#include <deque>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <unordered_set>
 
-namespace project_filtering { class AsyncSemantics; }
+namespace project_filtering { class AsyncSemantics; struct SemanticFrameResult; }
 
 namespace ORB_SLAM3
 {
@@ -79,7 +84,11 @@ public:
 
     void SetAsyncSemantics(project_filtering::AsyncSemantics* worker);
     bool AsyncSemanticsEnabled() const { return mbAsyncSemanticsEnabled.load(); }
-    cv::Mat LatestSegmentedKeyFrame() const;
+    cv::Mat LatestSegmentedFrame() const;
+
+    // Receives per-frame object observations when async semantics is enabled.
+    // Set before the first frame.
+    void SetObjectObservationSink(std::shared_ptr<project_object::ObjectObservationSink> sink);
 
     void GrabImuData(const IMU::Point &imuMeasurement);
 
@@ -205,15 +214,42 @@ protected:
     // Main tracking function. It is independent of the input sensor.
     void Track();
 
-    void SubmitSemanticKeyFrame(KeyFrame* keyframe, const cv::Mat& image);
-    void ApplySemanticResult(Map* map);
+    // Asynchronous per-frame semantics (project modification).
+    //
+    // Every frame is submitted before Track() and its tracking state is
+    // snapshotted after Track(). Results are drained at the start of a later
+    // Track() call, applied to the keyframe built from that frame (if any),
+    // and joined with the snapshot into an object observation.
+    void SubmitSemanticFrame(const cv::Mat& image);
+    void RecordSemanticFrame();
+    void RegisterSemanticKeyFrame(KeyFrame* keyframe);
+    void ApplySemanticResults(Map* map);
+    void ApplySemanticToKeyFrame(KeyFrame* keyframe, project_filtering::SemanticFrameResult& result,
+                                 Map* map);
+    void DeliverObjectObservation(project_filtering::SemanticFrameResult& result, long keyframe);
+    void PruneSemanticFrames();
     void InvalidateSemanticWork();
 
     project_filtering::AsyncSemantics* mpAsyncSemantics = nullptr;
     std::atomic<bool> mbAsyncSemanticsEnabled{false};
-    cv::Mat mCurrentSemanticImage;
-    cv::Mat mInitialSemanticImage;
+    std::shared_ptr<project_object::ObjectObservationSink> mpObjectObservationSink;
     bool mbHaveSemanticEvidence = false;
+
+    // Set while the current frame has a job in the worker, so frames whose
+    // job was discarded by a reset during Track() are not snapshotted.
+    bool mbCurrentFrameSubmitted = false;
+
+    // Tracking snapshots of submitted frames, awaiting their results.
+    std::deque<project_object::ObjectFrameObservation,
+               Eigen::aligned_allocator<project_object::ObjectFrameObservation>> mSemanticFrames;
+
+    // Keyframes awaiting the result of the frame they were built from,
+    // keyed by KeyFrame::mnFrameId.
+    std::map<unsigned long, KeyFrame*> mSemanticKeyFrames;
+
+    // Monocular initialization: the reference frame becomes a keyframe only
+    // when initialization succeeds, possibly after its result has arrived.
+    std::unique_ptr<project_filtering::SemanticFrameResult> mpInitialSemanticResult;
     int mnDynamicLocalCandidates = 0;
 
     // Map initialization for stereo and RGB-D

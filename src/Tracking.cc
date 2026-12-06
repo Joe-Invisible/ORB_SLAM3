@@ -1572,9 +1572,10 @@ Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat& imRGB, const cv::Mat& imD,
 #endif
 
     if (semanticImage)
-        mCurrentSemanticImage = *semanticImage;
+        SubmitSemanticFrame(*semanticImage);
     Track();
-    mCurrentSemanticImage.release();
+    if (semanticImage)
+        RecordSemanticFrame();
 
     return mCurrentFrame.GetPose();
 }
@@ -1630,9 +1631,10 @@ Sophus::SE3f Tracking::GrabImageMonocular(const cv::Mat& im, const double& times
 
     lastID = mCurrentFrame.mnId;
     if (semanticImage)
-        mCurrentSemanticImage = *semanticImage;
+        SubmitSemanticFrame(*semanticImage);
     Track();
-    mCurrentSemanticImage.release();
+    if (semanticImage)
+        RecordSemanticFrame();
 
     return mCurrentFrame.GetPose();
 }
@@ -1897,70 +1899,244 @@ void Tracking::SetAsyncSemantics(project_filtering::AsyncSemantics* worker)
     mbAsyncSemanticsEnabled.store(worker != nullptr);
 }
 
-cv::Mat Tracking::LatestSegmentedKeyFrame() const
+cv::Mat Tracking::LatestSegmentedFrame() const
 {
     if (!AsyncSemanticsEnabled())
         return {};
     return mpAsyncSemantics->latestPreview();
 }
 
-void Tracking::SubmitSemanticKeyFrame(KeyFrame* keyframe, const cv::Mat& image)
+void Tracking::SetObjectObservationSink(std::shared_ptr<project_object::ObjectObservationSink> sink)
 {
-    if (mpAsyncSemantics)
+    mpObjectObservationSink = std::move(sink);
+}
+
+void Tracking::SubmitSemanticFrame(const cv::Mat& image)
+{
+    mbCurrentFrameSubmitted = false;
+    if (!mpAsyncSemantics || image.empty())
+        return;
+
+    // Keypoints are those of the tracked image (mImGray), which may be resized
+    // from the input image. KeyFrames copy Frame::mvKeys, so these indices
+    // also address the keyframe built from this frame.
+    mpAsyncSemantics->submit({mCurrentFrame.mnId, mCurrentFrame.mTimeStamp},
+                             image, mImGray.size(), mCurrentFrame.mvKeys);
+    mbCurrentFrameSubmitted = true;
+}
+
+void Tracking::RecordSemanticFrame()
+{
+    if (!mpAsyncSemantics || !mbCurrentFrameSubmitted)
+        return;
+    mbCurrentFrameSubmitted = false;
+
+    project_object::ObjectFrameObservation snapshot;
+    snapshot.frame = mCurrentFrame.mnId;
+    snapshot.timestamp = mCurrentFrame.mTimeStamp;
+    Map* map = mpAtlas->GetCurrentMap();
+    snapshot.map = map ? map->GetId() : 0;
+    snapshot.tracked = mState == OK;
+    snapshot.hasPose = mCurrentFrame.HasPose();
+    if (snapshot.hasPose)
+        snapshot.Tcw = mCurrentFrame.GetPose();
+
+    const int count = mCurrentFrame.N;
+    snapshot.features.resize(count);
+    for (int i = 0; i < count; ++i)
     {
-        mpAsyncSemantics->submit(
-            {keyframe->GetMap()->GetId(), keyframe->mnId, keyframe->mnFrameId, keyframe->mTimeStamp},
-            image, mImGray.size(), keyframe->mvKeys);
+        project_object::ObjectFeature& feature = snapshot.features[i];
+        feature.keypoint = mCurrentFrame.mvKeys[i];
+        feature.undistorted = mCurrentFrame.mvKeysUn[i].pt;
+        if (static_cast<size_t>(i) < mCurrentFrame.mvDepth.size())
+            feature.depth = mCurrentFrame.mvDepth[i];
+
+        // Track() has already removed outlier matches from mvpMapPoints.
+        MapPoint* point = mCurrentFrame.mvpMapPoints[i];
+        if (!point || mCurrentFrame.mvbOutlier[i] || point->isBad())
+            continue;
+        feature.mapPoint = static_cast<long>(point->mnId);
+        feature.worldPosition = point->GetWorldPos();
+        feature.pointClass = point->SemanticClassification();
+    }
+
+    mSemanticFrames.push_back(std::move(snapshot));
+    PruneSemanticFrames();
+}
+
+void Tracking::RegisterSemanticKeyFrame(KeyFrame* keyframe)
+{
+    if (!mpAsyncSemantics)
+        return;
+
+    const unsigned long frame = keyframe->mnFrameId;
+    mpAsyncSemantics->markKeyFrame(frame, keyframe->GetMap()->GetId(), keyframe->mnId);
+
+    // The monocular reference frame's result may have arrived before
+    // initialization succeeded.
+    if (mpInitialSemanticResult && mpInitialSemanticResult->input.frame == frame)
+    {
+        ApplySemanticToKeyFrame(keyframe, *mpInitialSemanticResult, keyframe->GetMap());
+        mpInitialSemanticResult.reset();
+        return;
+    }
+
+    mSemanticKeyFrames[frame] = keyframe;
+}
+
+void Tracking::ApplySemanticResults(Map* map)
+{
+    // Results for the frame being tracked now are left for the next call,
+    // because its snapshot is recorded only after Track() returns.
+    if (mCurrentFrame.mnId == 0)
+        return;
+    auto results = mpAsyncSemantics->takeResults(mCurrentFrame.mnId - 1);
+
+    for (auto& result : results)
+    {
+        const unsigned long frame = result.input.frame;
+        long keyframeId = -1;
+
+        auto registered = mSemanticKeyFrames.find(frame);
+        if (registered != mSemanticKeyFrames.end())
+        {
+            KeyFrame* keyframe = registered->second;
+            mSemanticKeyFrames.erase(registered);
+            keyframeId = static_cast<long>(keyframe->mnId);
+            ApplySemanticToKeyFrame(keyframe, result, map);
+        }
+        else if (mState == NOT_INITIALIZED && mbReadyToInitializate &&
+                 frame == mInitialFrame.mnId)
+        {
+            mpInitialSemanticResult.reset(new project_filtering::SemanticFrameResult(result));
+        }
+
+        DeliverObjectObservation(result, keyframeId);
     }
 }
 
-void Tracking::ApplySemanticResult(Map* map)
+void Tracking::ApplySemanticToKeyFrame(KeyFrame* keyframe,
+                                       project_filtering::SemanticFrameResult& result, Map* map)
 {
-    auto result = mpAsyncSemantics->takeResult();
-    if (!result)
-        return;
-    if (result->input.map != map->GetId() || map->IsBad())
+    using project_filtering::SemanticFrameStatus;
+
+    Map* keyframeMap = keyframe->GetMap();
+    const unsigned long mapId = keyframeMap ? keyframeMap->GetId() : 0;
+
+    if (result.status != SemanticFrameStatus::Segmented)
     {
-        mpAsyncSemantics->report(*result, "map_changed");
+        mpAsyncSemantics->reportKeyFrame(result, mapId, keyframe->mnId,
+                                         project_filtering::SemanticFrameStatusName(result.status));
+        return;
+    }
+    if (keyframeMap != map || map->IsBad())
+    {
+        mpAsyncSemantics->reportKeyFrame(result, mapId, keyframe->mnId, "map_changed");
         return;
     }
 
-    // A regular keyframe may still be waiting in LocalMapping's queue. Resolve
-    // by identity under the map-update lock and keep one result for the next frame.
-    bool newerKeyFrameExists = false;
-    for (KeyFrame* keyframe : map->GetAllKeyFrames())
+    // The keyframe may still be waiting in LocalMapping's queue. Observations
+    // are stored on it, so points it triangulates later still get the vote.
+    int updated = 0;
+    int dynamic = 0;
+    if (keyframe->mnFrameId == result.input.frame &&
+        keyframe->ApplySemanticObservations(result.observations, updated, dynamic))
     {
-        if (keyframe->mnId == result->input.keyframe)
-        {
-            int updated = 0;
-            int dynamic = 0;
-            if (keyframe->mnFrameId == result->input.frame && keyframe->GetMap() == map &&
-                keyframe->ApplySemanticObservations(std::move(result->observations), updated, dynamic))
-            {
-                mbHaveSemanticEvidence = true;
-                mpAsyncSemantics->report(*result, "applied", mCurrentFrame.mnId, updated, dynamic);
-            }
-            else
-            {
-                mpAsyncSemantics->report(*result, "invalid_keyframe");
-            }
-            return;
-        }
-        newerKeyFrameExists |= keyframe->mnId > result->input.keyframe;
+        mbHaveSemanticEvidence = true;
+        mpAsyncSemantics->reportKeyFrame(result, mapId, keyframe->mnId, "applied",
+                                         mCurrentFrame.mnId, updated, dynamic);
     }
-
-    if (newerKeyFrameExists)
-        mpAsyncSemantics->report(*result, "invalid_keyframe");
     else
-        mpAsyncSemantics->deferResult(std::move(result));
+    {
+        mpAsyncSemantics->reportKeyFrame(result, mapId, keyframe->mnId, "invalid_keyframe");
+    }
+}
+
+void Tracking::DeliverObjectObservation(project_filtering::SemanticFrameResult& result,
+                                        long keyframe)
+{
+    using project_filtering::SemanticFrameStatus;
+
+    project_filtering::AsyncSemantics::FrameSummary summary;
+    summary.keyframe = keyframe;
+
+    auto snapshot = std::find_if(mSemanticFrames.begin(), mSemanticFrames.end(),
+                                 [&result](const project_object::ObjectFrameObservation& entry) {
+                                     return entry.frame == result.input.frame;
+                                 });
+    if (snapshot == mSemanticFrames.end())
+    {
+        mpAsyncSemantics->reportFrame(result, "no_snapshot", -1, summary);
+        return;
+    }
+
+    project_object::ObjectFrameObservation observation = std::move(*snapshot);
+    mSemanticFrames.erase(snapshot);
+
+    summary.tracked = observation.tracked;
+    summary.features = static_cast<int>(observation.features.size());
+
+    if (result.status != SemanticFrameStatus::Segmented)
+    {
+        mpAsyncSemantics->reportFrame(result,
+                                      project_filtering::SemanticFrameStatusName(result.status),
+                                      -1, summary);
+        return;
+    }
+
+    observation.keyframe = keyframe;
+    observation.deliveredFrame = mCurrentFrame.mnId;
+    observation.inferenceMs = result.inferenceMs;
+    observation.latencyMs = std::chrono::duration<double, std::milli>(
+        project_filtering::SemanticFrameResult::Clock::now() - result.submitted).count();
+    observation.segmentation = std::move(result.segmentation);
+
+    // Without instance output every feature stays at -1 (not sampled).
+    const bool haveLabels = result.keypointInstances.size() == observation.features.size();
+    for (size_t i = 0; haveLabels && i < observation.features.size(); ++i)
+    {
+        project_object::ObjectFeature& feature = observation.features[i];
+        feature.instance = result.keypointInstances[i];
+        if (feature.instance > 0)
+        {
+            ++summary.labelledFeatures;
+            if (feature.hasMapPoint())
+                ++summary.labelledMapPoints;
+        }
+    }
+    summary.instances = static_cast<int>(observation.segmentation.count());
+
+    mpAsyncSemantics->reportFrame(result, "segmented", static_cast<long>(mCurrentFrame.mnId),
+                                  summary);
+    if (mpObjectObservationSink)
+        mpObjectObservationSink->consume(std::move(observation));
+}
+
+// Every submitted frame yields one result within a few frames, so stale
+// entries only remain when a job never reached the worker (for example an
+// empty image). They are dropped silently after a generous bound.
+void Tracking::PruneSemanticFrames()
+{
+    constexpr unsigned long maxFrameLag = 32;
+    const unsigned long current = mCurrentFrame.mnId;
+
+    while (!mSemanticFrames.empty() && mSemanticFrames.front().frame + maxFrameLag < current)
+        mSemanticFrames.pop_front();
+
+    while (!mSemanticKeyFrames.empty() && mSemanticKeyFrames.begin()->first + maxFrameLag < current)
+        mSemanticKeyFrames.erase(mSemanticKeyFrames.begin());
 }
 
 void Tracking::InvalidateSemanticWork()
 {
     if (mpAsyncSemantics)
     {
+        // The worker logs the discarded jobs, including marked keyframes.
         mpAsyncSemantics->invalidate();
-        mInitialSemanticImage.release();
+        mSemanticFrames.clear();
+        mSemanticKeyFrames.clear();
+        mpInitialSemanticResult.reset();
+        mbCurrentFrameSubmitted = false;
     }
 }
 
@@ -2059,7 +2235,7 @@ void Tracking::Track()
     unique_lock<mutex> lock(pCurrentMap->mMutexMapUpdate);
 
     if (mpAsyncSemantics)
-        ApplySemanticResult(pCurrentMap);
+        ApplySemanticResults(pCurrentMap);
 
     mbMapUpdated = false;
 
@@ -2598,7 +2774,7 @@ void Tracking::StereoInitialization()
 
         //cout << "Active map: " << mpAtlas->GetCurrentMap()->GetId() << endl;
 
-        SubmitSemanticKeyFrame(pKFini, mCurrentSemanticImage);
+        RegisterSemanticKeyFrame(pKFini);
         mpLocalMapper->InsertKeyFrame(pKFini);
 
         mLastFrame = Frame(mCurrentFrame);
@@ -2632,8 +2808,9 @@ void Tracking::MonocularInitialization()
         {
 
             mInitialFrame = Frame(mCurrentFrame);
+            // Keep this frame's segmentation in case it becomes the first keyframe.
             if (mpAsyncSemantics)
-                mInitialSemanticImage = mCurrentSemanticImage.clone();
+                mpAsyncSemantics->retain(mInitialFrame.mnId);
             mLastFrame = Frame(mCurrentFrame);
             mvbPrevMatched.resize(mCurrentFrame.mvKeysUn.size());
             for(size_t i=0; i<mCurrentFrame.mvKeysUn.size(); i++)
@@ -2799,9 +2976,8 @@ void Tracking::CreateInitialMapMonocular()
     }
 
 
-    SubmitSemanticKeyFrame(pKFini, mInitialSemanticImage);
-    mInitialSemanticImage.release();
-    SubmitSemanticKeyFrame(pKFcur, mCurrentSemanticImage);
+    RegisterSemanticKeyFrame(pKFini);
+    RegisterSemanticKeyFrame(pKFcur);
     mpLocalMapper->InsertKeyFrame(pKFini);
     mpLocalMapper->InsertKeyFrame(pKFcur);
     mpLocalMapper->mFirstTs=pKFcur->mTimeStamp;
@@ -3604,7 +3780,7 @@ void Tracking::CreateNewKeyFrame()
     }
 
 
-    SubmitSemanticKeyFrame(pKF, mCurrentSemanticImage);
+    RegisterSemanticKeyFrame(pKF);
     mpLocalMapper->InsertKeyFrame(pKF);
 
     mpLocalMapper->SetNotStop(false);

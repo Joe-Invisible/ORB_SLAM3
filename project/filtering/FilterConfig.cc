@@ -123,10 +123,11 @@ void FilterConfig::writeMetadata(const std::string& path, int imageCount,
     }
     output << "convention" << "0=eligible,255=excluded"
            << "coordinates" << "original distorted BGR image"
-           << "mode" << (asyncSemantics ? "async-keyframes" : (observeOnly ? "observe" : "reject"));
+           << "mode" << (asyncSemantics ? "async-frames" : (observeOnly ? "observe" : "reject"));
     if (asyncSemantics) {
-        output << "queue" << "one in flight, newest pending, newest completed"
-               << "result_expiry" << "source keyframe and map validity"
+        output << "queue" << "every frame; FIFO; one in flight; at most 3 waiting; "
+                             "overload drops the oldest waiting non-keyframe"
+               << "result_expiry" << "map validity"
                << "masked_likelihood_ratio" << 4.0
                << "background_likelihood_ratio" << (1.0 / 1.5)
                << "minimum_masked_keyframes" << 2
@@ -154,7 +155,7 @@ std::string FilterUsage() {
     return
         "  --mask-cache DIR           Use frame-bound cached masks\n"
         "  --semantic-model FILE      Run native CPU ONNX segmentation per frame\n"
-        "  --async-semantics          Apply native masks to map points from selected keyframes\n"
+        "  --async-semantics          Segment every frame in the background; apply to keyframes\n"
         "  --observe-masks            Classify features without rejection\n"
         "  --filter-classes 0,2       COCO class IDs (default: 0/person)\n"
         "  --filter-confidence X      Confidence threshold (default: 0.20)\n"
