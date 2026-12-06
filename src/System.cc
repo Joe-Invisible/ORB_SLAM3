@@ -23,6 +23,7 @@
 #include "project/analysis/ReprojectionLogger.h"
 #include "Converter.h"
 #include "TrajectoryReference.h"
+#include "Viewer.h"
 #include <thread>
 #include <pangolin/pangolin.h>
 #include <iomanip>
