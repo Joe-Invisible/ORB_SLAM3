@@ -11,12 +11,14 @@ cv::Mat LetterboxBgr(const cv::Mat& image, cv::Size inputSize);
 
 // Predictions: (4 + classes + mask channels) x anchors, channel-first FP32.
 // Prototypes: mask channels x (prototype height * prototype width), FP32.
-cv::Mat DecodeYoloMask(const cv::Mat& predictions,
-                      const cv::Mat& prototypes,
-                      cv::Size prototypeSize,
-                      cv::Size inputSize,
-                      cv::Size imageSize,
-                      const YoloFilterOptions& options);
+// Returns the dilated union of all kept masks as exclusionMask, and the
+// undilated per-instance labels as instances.
+FilterResult DecodeYoloMask(const cv::Mat& predictions,
+                           const cv::Mat& prototypes,
+                           cv::Size prototypeSize,
+                           cv::Size inputSize,
+                           cv::Size imageSize,
+                           const YoloFilterOptions& options);
 
 void ValidateYoloOptions(const YoloFilterOptions& options);
 

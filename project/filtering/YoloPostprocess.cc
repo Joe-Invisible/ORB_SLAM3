@@ -1,10 +1,12 @@
 #include "YoloPostprocess.h"
 
+#include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace project_filtering {
 namespace detail {
@@ -85,12 +87,12 @@ cv::Mat LetterboxBgr(const cv::Mat& image, cv::Size inputSize) {
     return padded;
 }
 
-cv::Mat DecodeYoloMask(const cv::Mat& predictions,
-                      const cv::Mat& prototypes,
-                      cv::Size prototypeSize,
-                      cv::Size inputSize,
-                      cv::Size imageSize,
-                      const YoloFilterOptions& options) {
+FilterResult DecodeYoloMask(const cv::Mat& predictions,
+                           const cv::Mat& prototypes,
+                           cv::Size prototypeSize,
+                           cv::Size inputSize,
+                           cv::Size imageSize,
+                           const YoloFilterOptions& options) {
     ValidateYoloOptions(options);
     const int classCount = predictions.rows - 4 - prototypes.rows;
     if (predictions.type() != CV_32FC1 || prototypes.type() != CV_32FC1 ||
@@ -151,6 +153,8 @@ cv::Mat DecodeYoloMask(const cv::Mat& predictions,
         }
     }
 
+    InstanceSegmentation seg(imageSize);
+
     cv::Mat unionMask = cv::Mat::zeros(imageSize, CV_8UC1);
     const cv::Rect content = PrototypeContent(prototypeSize, imageSize);
     const double gain = std::min(
@@ -182,13 +186,23 @@ cv::Mat DecodeYoloMask(const cv::Mat& predictions,
             cv::Mat positive;
             cv::compare(imageLogits(box), 0, positive, cv::CMP_GT);
             cv::bitwise_or(unionMask(box), positive, unionMask(box));
+            
+            // non-background pixels
+            // detections are in descending score, so whichever
+            // instanceId that writes first shall prevail.
+            cv::Mat unclaimed;
+            cv::compare(seg.labels(box), InstanceSegmentation::BackgroundLabel, unclaimed, cv::CMP_EQ);
+            const cv::Mat owned = unclaimed & positive;
+
+            seg.setNextInstanceLabel(box, owned, detection.classId, detection.score);
+
         }
     }
     if (options.dilationPixels > 0) {
         const int diameter = 2 * options.dilationPixels + 1;
         cv::dilate(unionMask, unionMask, cv::Mat::ones(diameter, diameter, CV_8UC1));
     }
-    return unionMask;
+    return {unionMask, std::move(seg)};
 }
 
 }  // namespace detail

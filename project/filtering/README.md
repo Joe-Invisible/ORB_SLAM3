@@ -7,7 +7,8 @@ and IMU data are unchanged. Stereo mask propagation is not implemented.
 
 `FrameFilter.h` is the provider interface. `NoFilter`, `CachedMaskFilter` and
 `YoloSegmentationFilter` implement it. `FrameContext` binds source image identity
-and timestamp to the image. The native YOLO provider uses ONNX Runtime CPU,
+and timestamp to the image. `FilterResult` carries the exclusion mask and an
+optional `InstanceSegmentation` (see [Instance labels](#instance-labels)). The native YOLO provider uses ONNX Runtime CPU,
 with no Python interpreter or subprocess at inference time.
 The core `FeatureMask.h` helper depends only on OpenCV, not a network runtime.
 
@@ -77,6 +78,34 @@ selected instances and dilates in original pixels. Defaults: class 0, confidence
 0.20, IoU 0.70, dilation radius 2, maximum 300 detections, two CPU threads.
 Every frame is processed synchronously; there is no stale-mask reuse or frame
 skipping. CPU throughput is not assumed sufficient for live camera cadence.
+
+### Instance labels
+
+The native provider also returns per-instance labels from the same decode
+pass, in `FilterResult::instances` (`InstanceSegmentation.h`):
+
+- `labels` is a `CV_32SC1` image in original-image coordinates. Pixel value
+  `k` refers directly to `instances[k]`. Label 0 is background, and
+  `instances[0]` is an invalid placeholder for it, so labels index the vector
+  without an offset.
+- Each `Instance` records the model class ID, detection score and cropped
+  detection box in original-image pixels.
+- Where kept masks overlap, a pixel belongs to the higher-scoring instance.
+  A lower-scoring detection whose mask lies entirely under higher-scoring
+  instances receives no label and no entry.
+- Labels are not dilated. The exclusion mask remains the dilated union of
+  all kept masks, unchanged from before instance labels were added.
+- Instance IDs are local to one image. The same ID in two images does not
+  imply the same object; identity across frames is left to object association.
+
+A default-constructed `InstanceSegmentation` (`available()` is false) means
+the provider did not segment instances: `NoFilter` and `CachedMaskFilter`
+return it, and the mask cache stores only exclusion masks. A provider that ran
+but detected nothing returns an all-zero label image with only the placeholder.
+
+Instance labels are produced but not yet consumed: synchronous rejection,
+asynchronous keyframe semantics and point beliefs still use only the
+exclusion mask.
 
 ## Native standalone generation
 

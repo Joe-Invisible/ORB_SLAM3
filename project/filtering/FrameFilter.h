@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FeatureMask.h"
+#include "InstanceSegmentation.h"
 
 #include <cstdint>
 #include <map>
@@ -16,6 +17,9 @@ struct FrameContext {
 
 struct FilterResult {
     cv::Mat exclusionMask;
+    // Optional. Providers that do not segment instances leave it empty, so
+    // consumers of exclusionMask alone are unaffected.
+    InstanceSegmentation instances;
 };
 
 class FrameFilter {

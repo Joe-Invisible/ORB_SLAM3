@@ -97,8 +97,8 @@ public:
         const auto& m = outputShapes[prototypeIndex];
         cv::Mat predictions(p[1], p[2], CV_32F, outputs[predictionIndex].GetTensorMutableData<float>());
         cv::Mat prototypes(m[1], m[2] * m[3], CV_32F, outputs[prototypeIndex].GetTensorMutableData<float>());
-        return {detail::DecodeYoloMask(predictions, prototypes, cv::Size(m[3], m[2]),
-                                       inputSize, frame.image.size(), options)};
+        return detail::DecodeYoloMask(predictions, prototypes, cv::Size(m[3], m[2]),
+                                      inputSize, frame.image.size(), options);
     }
 
     YoloFilterOptions options;
