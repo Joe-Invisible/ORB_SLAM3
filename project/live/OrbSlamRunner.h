@@ -3,6 +3,7 @@
 #include "LiveTypes.h"
 #include "project/filtering/FrameFilter.h"
 #include "project/object/ObjectTracking.h"
+#include "project/remote_viewer/RemoteViewerConfig.h"
 
 #include <System.h>
 #include <Tracking.h>
@@ -34,6 +35,10 @@ public:
     // semantics, set before the first frame. finish() stops the tracking
     // after SLAM shuts down.
     void setObjectTracking(std::shared_ptr<project_object::ObjectTracking> tracking);
+
+    // Serves the viewer to a browser when the config enables it. Throws if
+    // the port cannot be bound. finish() stops it after SLAM shuts down.
+    void startRemoteViewer(const project_remote_viewer::RemoteViewerConfig& config);
     bool process(const LiveFrame& frame);
     void finish();
 
@@ -60,6 +65,8 @@ private:
     LiveSensorMode sensor_;
     std::string output_dir_;
     std::unique_ptr<ORB_SLAM3::System> slam_;
+    // Reads slam_, so it is declared after it and destroyed first.
+    std::unique_ptr<project_remote_viewer::RemoteViewer> remote_viewer_;
     std::ofstream stats_file_;
 
     bool finished_ = false;

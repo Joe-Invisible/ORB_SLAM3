@@ -1,0 +1,149 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #1b1d21;
+  color: #e8e8e8;
+  font: 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+           env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* Status bar */
+
+#status-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  background: #121316;
+  border-bottom: 1px solid #2c2f35;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #3a3d44;
+}
+
+.badge.connected { background: #1f6f3f; }
+.badge.disconnected { background: #8a2b2b; }
+.badge.lost { background: #8a5a12; }
+
+#counts,
+#rate {
+  color: #a9adb6;
+}
+
+/* Layout: map on the left, images on the right; stacked in portrait. */
+
+#layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+#scene {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+#map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+#images {
+  display: flex;
+  flex-direction: column;
+  width: 38%;
+  min-width: 0;
+  background: #121316;
+}
+
+figure {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  min-height: 0;
+  padding: 6px;
+}
+
+figure img {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+}
+
+figcaption {
+  padding-top: 4px;
+  color: #a9adb6;
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (orientation: portrait) {
+  #layout {
+    flex-direction: column;
+  }
+
+  #images {
+    flex-direction: row;
+    width: 100%;
+    height: 34%;
+  }
+}
+
+/* Controls over the map */
+
+#scene-controls {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button {
+  padding: 6px 10px;
+  border: 1px solid #b9bcc3;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #33363c;
+  font: inherit;
+}
+
+button.toggle.active {
+  background: #2d6cdf;
+  border-color: #2d6cdf;
+  color: #fff;
+}
+
+#scene-hint {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  color: #777b84;
+  font-size: 12px;
+  pointer-events: none;
+}

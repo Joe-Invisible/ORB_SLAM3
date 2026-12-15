@@ -3,12 +3,14 @@
 #include "LiveTypes.h"
 #include "project/filtering/FilterConfig.h"
 #include "project/object/ObjectTrackingConfig.h"
+#include "project/remote_viewer/RemoteViewerConfig.h"
 
 #include <string>
 
 struct LiveConfig {
     project_filtering::FilterConfig filter;
     project_object::ObjectTrackingConfig objects;
+    project_remote_viewer::RemoteViewerConfig remote;
     std::string source = "rtsp";
     LiveSensorMode sensor = LiveSensorMode::MONO;
 

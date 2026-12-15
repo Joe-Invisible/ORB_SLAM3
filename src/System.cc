@@ -1516,6 +1516,16 @@ void System::ChangeDataset()
     mpTracker->NewDataset();
 }
 
+System::ViewerSources System::GetViewerSources()
+{
+    ViewerSources sources;
+    sources.atlas = mpAtlas;
+    sources.tracker = mpTracker;
+    sources.frameDrawer = mpFrameDrawer;
+    sources.mapDrawer = mpMapDrawer;
+    return sources;
+}
+
 float System::GetImageScale()
 {
     return mpTracker->GetImageScale();

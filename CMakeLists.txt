@@ -556,6 +556,36 @@ add_executable(test_object_tracking EXCLUDE_FROM_ALL project/tests/test_object_t
 target_link_libraries(test_object_tracking project_object_tracking)
 set_target_properties(test_object_tracking PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
+# Remote viewer: serves a web page that shows the running system on another
+# device (tablet, phone) and streams frames and the map to it over WebSocket.
+# The server and wire format do not depend on the SLAM library and are tested
+# without it. Boost.Beast and Asio are header-only.
+find_package(Boost 1.70 REQUIRED)
+add_library(project_viewer_server STATIC
+    project/remote_viewer/ViewerServer.cc
+    project/remote_viewer/ViewerMessages.cc
+)
+target_include_directories(project_viewer_server SYSTEM PUBLIC ${Boost_INCLUDE_DIRS})
+target_link_libraries(project_viewer_server ${OpenCV_LIBS} Threads::Threads)
+
+add_library(project_remote_viewer STATIC
+    project/remote_viewer/RemoteViewer.cc
+    project/remote_viewer/RemoteViewerConfig.cc
+)
+target_compile_definitions(project_remote_viewer PRIVATE
+    ORB_REMOTE_VIEWER_WEB_ROOT="${PROJECT_SOURCE_DIR}/project/remote_viewer/web")
+target_link_libraries(project_remote_viewer ${PROJECT_NAME} project_viewer_server)
+
+foreach(remote_viewer_consumer orbslam_dataset_player live_runner)
+    target_link_libraries(${remote_viewer_consumer} project_remote_viewer)
+endforeach()
+
+add_executable(test_viewer_server EXCLUDE_FROM_ALL project/tests/test_viewer_server.cc)
+target_link_libraries(test_viewer_server project_viewer_server)
+target_compile_definitions(test_viewer_server PRIVATE
+    ORB_REMOTE_VIEWER_WEB_ROOT="${PROJECT_SOURCE_DIR}/project/remote_viewer/web")
+set_target_properties(test_viewer_server PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
 add_executable(test_rgbd_feature_mask EXCLUDE_FROM_ALL project/tests/test_rgbd_feature_mask.cc)
 target_link_libraries(test_rgbd_feature_mask ${PROJECT_NAME})
 set_target_properties(test_rgbd_feature_mask PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

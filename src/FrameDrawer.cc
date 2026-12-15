@@ -475,9 +475,16 @@ void FrameDrawer::DrawTextInfo(cv::Mat &im, int nState, double elapsedTime, cv::
 
 }
 
+unsigned long FrameDrawer::UpdateCount()
+{
+    unique_lock<mutex> lock(mMutex);
+    return mnUpdates;
+}
+
 void FrameDrawer::Update(Tracking *pTracker)
 {
     unique_lock<mutex> lock(mMutex);
+    ++mnUpdates;
     auto* currentMap = mpAtlas->GetCurrentMap();
     project_analysis::LogTrackingReprojection(pTracker->mCurrentFrame, pTracker->mState,
                                               currentMap ? static_cast<long>(currentMap->GetId()) : -1);

@@ -49,6 +49,8 @@ public:
     void SetCurrentCameraPose(const Sophus::SE3f &Tcw);
     void SetReferenceKeyFrame(KeyFrame *pKF);
     void GetCurrentOpenGLCameraMatrix(pangolin::OpenGlMatrix &M, pangolin::OpenGlMatrix &MOw);
+    // Project: camera-to-world pose of the last tracked frame (identity before the first).
+    Sophus::SE3f GetCurrentCameraPose();
 
 private:
 

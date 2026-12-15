@@ -206,6 +206,17 @@ public:
 
     float GetImageScale();
 
+    // Project: the objects a viewer reads, for viewers that run outside this
+    // class. The pointers stay valid until the System is destroyed.
+    struct ViewerSources
+    {
+        Atlas* atlas;
+        Tracking* tracker;
+        FrameDrawer* frameDrawer;
+        MapDrawer* mapDrawer;
+    };
+    ViewerSources GetViewerSources();
+
 #ifdef REGISTER_TIMES
     void InsertRectTime(double& time);
     void InsertResizeTime(double& time);

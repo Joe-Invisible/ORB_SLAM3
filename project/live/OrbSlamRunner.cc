@@ -161,6 +161,13 @@ void OrbSlamRunner::setObjectTracking(std::shared_ptr<project_object::ObjectTrac
     object_tracking_ = std::move(tracking);
 }
 
+void OrbSlamRunner::startRemoteViewer(const project_remote_viewer::RemoteViewerConfig& config) {
+    if (finished_ || !slam_) {
+        throw std::logic_error("Start the remote viewer before finishing");
+    }
+    remote_viewer_ = config.start(*slam_);
+}
+
 bool OrbSlamRunner::process(const LiveFrame& frame) {
     if (finished_ || !slam_) return false;
     if (frame.image0.empty()) {
@@ -443,6 +450,9 @@ void OrbSlamRunner::finish() {
 
     std::cout << "\nStopping ORB-SLAM3...\n";
     slam_->Shutdown();
+    if (remote_viewer_) {
+        remote_viewer_->stop();
+    }
 
     // No observation arrives after shutdown; drain what is queued.
     if (object_tracking_) {

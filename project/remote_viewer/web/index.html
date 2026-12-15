@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>ORB-SLAM3 viewer</title>
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <header id="status-bar">
+    <span id="connection" class="badge disconnected">Connecting</span>
+    <span id="tracking-state" class="badge">–</span>
+    <span id="counts"></span>
+    <span id="rate"></span>
+  </header>
+
+  <main id="layout">
+    <section id="scene">
+      <canvas id="map-canvas" aria-label="Map and camera trajectory"></canvas>
+      <div id="scene-controls">
+        <button id="follow" class="toggle active" type="button">Follow camera</button>
+        <button id="reset-view" type="button">Reset view</button>
+        <button id="show-points" class="toggle active" type="button">Points</button>
+        <button id="show-keyframes" class="toggle active" type="button">Keyframes</button>
+        <button id="show-graph" class="toggle active" type="button">Graph</button>
+      </div>
+      <div id="scene-hint">Drag to orbit · pinch or scroll to zoom · two fingers or right-drag to pan</div>
+    </section>
+
+    <aside id="images">
+      <figure>
+        <img id="frame" alt="Tracked frame">
+        <figcaption>Tracked frame</figcaption>
+      </figure>
+      <figure id="preview-figure" hidden>
+        <img id="preview" alt="Segmentation or object tracks">
+        <figcaption>Segmentation / object tracks</figcaption>
+      </figure>
+    </aside>
+  </main>
+
+  <script src="viewer.js"></script>
+</body>
+</html>

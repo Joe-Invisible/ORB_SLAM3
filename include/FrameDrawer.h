@@ -50,6 +50,10 @@ public:
     cv::Mat DrawFrame(float imageScale=1.f);
     cv::Mat DrawRightFrame(float imageScale=1.f);
 
+    // Project: number of Update() calls so far. A viewer polling from another
+    // thread compares it with its last value to skip unchanged frames.
+    unsigned long UpdateCount();
+
     bool both;
 
 protected:
@@ -78,6 +82,7 @@ protected:
     Atlas* mpAtlas;
 
     std::mutex mMutex;
+    unsigned long mnUpdates = 0;
     vector<pair<cv::Point2f, cv::Point2f> > mvTracks;
 
     Frame mCurrentFrame;

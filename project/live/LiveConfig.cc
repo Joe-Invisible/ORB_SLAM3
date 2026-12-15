@@ -55,6 +55,8 @@ std::string LiveUsage() {
        << project_filtering::FilterUsage();
     os << "\nObject tracking (with --async-semantics):\n"
        << project_object::ObjectTrackingUsage();
+    os << "\nRemote viewer (with --slam; replaces --viewer):\n"
+       << project_remote_viewer::RemoteViewerUsage();
     return os.str();
 }
 
@@ -65,6 +67,9 @@ LiveConfig ParseLiveConfig(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         if (cfg.objects.consumeArgument(argc, argv, i)) {
+            continue;
+        }
+        if (cfg.remote.consumeArgument(argc, argv, i)) {
             continue;
         }
         if (cfg.filter.consumeArgument(argc, argv, i)) {
@@ -146,6 +151,14 @@ LiveConfig ParseLiveConfig(int argc, char** argv) {
 
     cfg.filter.validate();
     cfg.objects.validate(cfg.filter.asyncSemantics);
+    cfg.remote.validate();
+    if (cfg.remote.enabled) {
+        if (!cfg.run_slam) {
+            throw std::runtime_error("--remote-viewer requires --slam");
+        }
+        // The browser takes the place of the local Pangolin and OpenCV windows.
+        cfg.viewer = false;
+    }
     if (cfg.filter.enabled() && (!cfg.run_slam ||
         (cfg.sensor != LiveSensorMode::MONO && cfg.sensor != LiveSensorMode::MONO_IMU))) {
         throw std::runtime_error("Feature filtering requires mono/mono-IMU --slam");

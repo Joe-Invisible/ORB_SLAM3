@@ -94,8 +94,10 @@ int main(int argc, char** argv) {
             }
             if (cfg.objects.enabled) {
                 cfg.objects.writeMetadata(cfg.output_dir + "/object_tracking_config.json");
-                slam->setObjectTracking(cfg.objects.create(cfg.output_dir, cfg.viewer));
+                slam->setObjectTracking(
+                    cfg.objects.create(cfg.output_dir, cfg.viewer || cfg.remote.enabled));
             }
+            slam->startRemoteViewer(cfg.remote);
         }
 
         // Start live acquisition only after potentially expensive SLAM setup.
