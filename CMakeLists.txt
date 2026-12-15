@@ -512,6 +512,50 @@ add_executable(test_yolo_postprocess EXCLUDE_FROM_ALL project/tests/test_yolo_po
 target_link_libraries(test_yolo_postprocess project_frame_filtering)
 set_target_properties(test_yolo_postprocess PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
+# Drawing of segmented instances for viewer previews. Used by the async
+# semantics preview inside the shared SLAM library, hence position-independent.
+add_library(project_visualisation STATIC
+    project/visualisation/InstanceOverlay.cc
+)
+set_target_properties(project_visualisation PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(project_visualisation ${OpenCV_LIBS})
+target_link_libraries(${PROJECT_NAME} project_visualisation)
+
+add_executable(test_instance_overlay EXCLUDE_FROM_ALL project/tests/test_instance_overlay.cc)
+target_link_libraries(test_instance_overlay project_visualisation)
+set_target_properties(test_instance_overlay PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+# Object tracking across segmented frames. Depends only on OpenCV and header-only
+# Eigen/Sophus and project types, so it can be tested without the SLAM library.
+add_library(project_object_tracking STATIC
+    project/object/ObjectTrack.cc
+    project/object/BoxIoUMatcher.cc
+    project/object/ObjectTrackManager.cc
+    project/object/ObjectTracking.cc
+    project/object/ObjectTrackingConfig.cc
+)
+target_link_libraries(project_object_tracking ${OpenCV_LIBS} Threads::Threads project_visualisation)
+
+foreach(object_consumer orbslam_dataset_player live_runner)
+    target_link_libraries(${object_consumer} project_object_tracking)
+endforeach()
+
+add_executable(test_object_tracking_config EXCLUDE_FROM_ALL project/tests/test_object_tracking_config.cc)
+target_link_libraries(test_object_tracking_config project_object_tracking)
+set_target_properties(test_object_tracking_config PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_box_iou_matcher EXCLUDE_FROM_ALL project/tests/test_box_iou_matcher.cc)
+target_link_libraries(test_box_iou_matcher project_object_tracking)
+set_target_properties(test_box_iou_matcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_object_track_manager EXCLUDE_FROM_ALL project/tests/test_object_track_manager.cc)
+target_link_libraries(test_object_track_manager project_object_tracking)
+set_target_properties(test_object_track_manager PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_object_tracking EXCLUDE_FROM_ALL project/tests/test_object_tracking.cc)
+target_link_libraries(test_object_tracking project_object_tracking)
+set_target_properties(test_object_tracking PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
 add_executable(test_rgbd_feature_mask EXCLUDE_FROM_ALL project/tests/test_rgbd_feature_mask.cc)
 target_link_libraries(test_rgbd_feature_mask ${PROJECT_NAME})
 set_target_properties(test_rgbd_feature_mask PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

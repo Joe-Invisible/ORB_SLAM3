@@ -1906,9 +1906,20 @@ cv::Mat Tracking::LatestSegmentedFrame() const
     return mpAsyncSemantics->latestPreview();
 }
 
+cv::Mat Tracking::LatestObjectFrame() const
+{
+    // The viewer thread runs while the sink is set, so the pointer is read
+    // and written atomically.
+    const std::shared_ptr<project_object::ObjectObservationSink> sink =
+        std::atomic_load(&mpObjectObservationSink);
+    if (!sink)
+        return {};
+    return sink->latestPreview();
+}
+
 void Tracking::SetObjectObservationSink(std::shared_ptr<project_object::ObjectObservationSink> sink)
 {
-    mpObjectObservationSink = std::move(sink);
+    std::atomic_store(&mpObjectObservationSink, std::move(sink));
 }
 
 void Tracking::SubmitSemanticFrame(const cv::Mat& image)
@@ -2090,6 +2101,7 @@ void Tracking::DeliverObjectObservation(project_filtering::SemanticFrameResult& 
     observation.latencyMs = std::chrono::duration<double, std::milli>(
         project_filtering::SemanticFrameResult::Clock::now() - result.submitted).count();
     observation.segmentation = std::move(result.segmentation);
+    observation.image = std::move(result.image);
 
     // Without instance output every feature stays at -1 (not sampled).
     const bool haveLabels = result.keypointInstances.size() == observation.features.size();
@@ -2108,8 +2120,10 @@ void Tracking::DeliverObjectObservation(project_filtering::SemanticFrameResult& 
 
     mpAsyncSemantics->reportFrame(result, "segmented", static_cast<long>(mCurrentFrame.mnId),
                                   summary);
-    if (mpObjectObservationSink)
-        mpObjectObservationSink->consume(std::move(observation));
+    const std::shared_ptr<project_object::ObjectObservationSink> sink =
+        std::atomic_load(&mpObjectObservationSink);
+    if (sink)
+        sink->consume(std::move(observation));
 }
 
 // Every submitted frame yields one result within a few frames, so stale

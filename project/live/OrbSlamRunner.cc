@@ -1,4 +1,5 @@
 #include "OrbSlamRunner.h"
+#include "project/object/ObjectTrackingConfig.h"
 
 #include <Tracking.h>
 
@@ -150,6 +151,14 @@ void OrbSlamRunner::setFrameFilter(std::unique_ptr<project_filtering::FrameFilte
     }
     filter_ = std::move(filter);
     observe_filter_ = observeOnly;
+}
+
+void OrbSlamRunner::setObjectTracking(std::shared_ptr<project_object::ObjectTracking> tracking) {
+    if (frame_count_ || finished_) {
+        throw std::logic_error("Configure object tracking before the first frame");
+    }
+    slam_->SetObjectObservationSink(tracking);
+    object_tracking_ = std::move(tracking);
 }
 
 bool OrbSlamRunner::process(const LiveFrame& frame) {
@@ -434,6 +443,12 @@ void OrbSlamRunner::finish() {
 
     std::cout << "\nStopping ORB-SLAM3...\n";
     slam_->Shutdown();
+
+    // No observation arrives after shutdown; drain what is queued.
+    if (object_tracking_) {
+        object_tracking_->stop();
+        std::cout << project_object::DescribeStatistics(object_tracking_->statistics()) << '\n';
+    }
 
     stats_file_.flush();
     stats_file_.close();

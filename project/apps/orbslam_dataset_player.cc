@@ -4,6 +4,7 @@
 #include "DatasetReader.h"
 #include "IrtspImuAdapter.h"
 #include "project/filtering/FilterConfig.h"
+#include "project/object/ObjectTrackingConfig.h"
 #include <memory>
 
 #include <opencv2/imgcodecs.hpp>
@@ -48,6 +49,7 @@ struct Args {
     bool irtsp = false;
     bool absolute_timestamps = false;
     project_filtering::FilterConfig filter;
+    project_object::ObjectTrackingConfig objects;
     bool check_atlas = false;
     bool resave_atlas = false;
 };
@@ -97,7 +99,10 @@ Args parseArgs(int argc, char** argv) {
         throw std::runtime_error(
             "Usage: orbslam_dataset_player VOCAB SETTINGS DATASET "
             "[--sensor mono|mono-imu|rgbd] [--absolute-timestamps] [--realtime|--fast] "
-            "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--mask-cache DIR | --semantic-model FILE] [--observe-masks|--async-semantics] [--check-atlas|--resave-atlas]");
+            "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--mask-cache DIR | --semantic-model FILE] [--observe-masks|--async-semantics] "
+            "[--object-tracking [--object-min-iou X] [--object-max-misses N] "
+            "[--object-max-frame-gap N] [--object-queue N]] "
+            "[--check-atlas|--resave-atlas]");
     }
 
     Args a;
@@ -107,6 +112,9 @@ Args parseArgs(int argc, char** argv) {
 
     for (int i = 4; i < argc; ++i) {
         if (a.filter.consumeArgument(argc, argv, i)) {
+            continue;
+        }
+        if (a.objects.consumeArgument(argc, argv, i)) {
             continue;
         }
         const std::string arg = argv[i];
@@ -141,6 +149,7 @@ Args parseArgs(int argc, char** argv) {
         }
     }
     a.filter.validate();
+    a.objects.validate(a.filter.asyncSemantics);
     if (a.irtsp && a.sensor != SENSOR_MONO_IMU)
         throw std::runtime_error("The iRTSP IMU adapter requires --sensor mono-imu");
     if (a.check_atlas && a.resave_atlas)
@@ -267,6 +276,14 @@ int main(int argc, char** argv) {
             slam.EnableAsyncSemantics(std::move(filter), args.output_dir);
         }
 
+        // Tracking also holds the sink; this handle stops it after shutdown.
+        const std::shared_ptr<project_object::ObjectTracking> objectTracking =
+            args.objects.create(args.output_dir, args.viewer);
+        if (objectTracking) {
+            args.objects.writeMetadata(joinPath(args.output_dir, "object_tracking_config.json"));
+            slam.SetObjectObservationSink(objectTracking);
+        }
+
         std::size_t imu_index = 0;
         if (args.sensor == SENSOR_MONO_IMU && !args.irtsp) {
             if (imu.front().timestamp_ns > camera.front().timestamp_ns) {
@@ -384,6 +401,11 @@ int main(int argc, char** argv) {
         std::cout << '\n';
 
         slam.Shutdown();
+        // No observation arrives after shutdown; drain what is queued.
+        if (objectTracking) {
+            objectTracking->stop();
+            std::cout << project_object::DescribeStatistics(objectTracking->statistics()) << '\n';
+        }
         // Preserve the live runner's sparse map export on completion or Ctrl+C.
         // Export every valid Atlas map before the empty-current-map guard below.
         slam.SavePointCloudPLY(joinPath(args.output_dir, "ORB_SLAM3_PointCloud"));

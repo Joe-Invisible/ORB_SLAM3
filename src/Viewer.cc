@@ -189,6 +189,9 @@ void Viewer::Run()
     pangolin::Var<bool> menuStep("menu.Step",false,false);
 
     pangolin::Var<bool> menuShowOptLba("menu.Show LBA opt", false, true);
+    // With an object tracking sink, the semantic panel shows its track
+    // preview instead of the segmentation preview.
+    pangolin::Var<bool> menuShowObjectTracks("menu.Show Object Tracks", true, true);
     // Define Camera Render Object (for view / scene browsing)
     pangolin::OpenGlRenderState s_cam(
                 pangolin::ProjectionMatrix(1024,768,mViewpointF,mViewpointF,512,389,0.1,1000),
@@ -327,7 +330,11 @@ void Viewer::Run()
         else if (mpTracker->AsyncSemanticsEnabled())
         {
             cv::Mat panel(im.size(), im.type(), cv::Scalar::all(25));
-            const cv::Mat preview = mpTracker->LatestSegmentedFrame();
+            cv::Mat preview;
+            if (menuShowObjectTracks)
+                preview = mpTracker->LatestObjectFrame();
+            if (preview.empty())
+                preview = mpTracker->LatestSegmentedFrame();
             if (preview.empty())
             {
                 cv::putText(panel, "Waiting for the first segmented frame", {8, 25},

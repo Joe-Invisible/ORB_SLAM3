@@ -1,41 +1,58 @@
 #include "AsyncSemantics.h"
 #include "SemanticColors.h"
+#include "project/visualisation/InstanceOverlay.h"
 
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 
 namespace project_filtering {
 
 namespace {
 
+// The latest segmented frame with the exclusion mask tinted red. Each
+// instance is outlined and tagged with its frame-local label, class and
+// score. Labels are not identities: the same object can get another label
+// and colour in the next frame.
 cv::Mat RenderFramePreview(const cv::Mat& image, const cv::Mat& mask,
                            const SemanticFrameResult& result) {
-    cv::Mat bgr;
-    if (image.channels() == 1) {
-        cv::cvtColor(image, bgr, cv::COLOR_GRAY2BGR);
-    } else {
-        bgr = image;
-    }
+    namespace vis = project_visualisation;
+
+    cv::Mat bgr = vis::ToBgr(image);
 
     const auto red = ColorForPoint(PointClassification::Dynamic);
     const cv::Scalar maskColor(red.blue, red.green, red.red);
     cv::Mat tinted;
     cv::addWeighted(bgr, 0.55, cv::Mat(bgr.size(), bgr.type(), maskColor), 0.45, 0.0, tinted);
+    tinted.copyTo(bgr, mask);
 
-    constexpr int headerHeight = 30;
-    cv::Mat preview;
-    cv::copyMakeBorder(bgr, preview, headerHeight, 0, 0, 0, cv::BORDER_CONSTANT, cv::Scalar::all(25));
-    tinted.copyTo(preview.rowRange(headerHeight, preview.rows), mask);
+    const InstanceSegmentation& segmentation = result.segmentation;
+    std::vector<vis::InstanceAnnotation> annotations;
+    for (std::size_t label = 1; label < segmentation.instances.size(); ++label) {
+        const Instance& instance = segmentation.instances[label];
 
-    std::string label = "Latest segmented frame " + std::to_string(result.input.frame);
-    if (result.segmentation.available()) {
-        label += "  |  Instances " + std::to_string(result.segmentation.count());
+        std::ostringstream text;
+        text << '#' << label << ' ' << vis::ClassName(instance.classId) << ' '
+             << std::fixed << std::setprecision(2) << instance.score;
+
+        vis::InstanceAnnotation annotation;
+        annotation.label = static_cast<int>(label);
+        annotation.color = vis::PaletteColor(static_cast<int>(label));
+        annotation.text = text.str();
+        annotations.push_back(annotation);
     }
-    cv::putText(preview, label, {8, 20}, cv::FONT_HERSHEY_SIMPLEX, 0.47,
-                cv::Scalar::all(240), 1, cv::LINE_AA);
-    return preview;
+    // Thin outlines keep the exclusion tint readable underneath.
+    vis::OverlayStyle style;
+    style.outlineThickness = 1;
+    vis::DrawInstances(bgr, segmentation, annotations, style);
+
+    std::string header = "Latest segmented frame " + std::to_string(result.input.frame);
+    if (segmentation.available()) {
+        header += "  |  Instances " + std::to_string(segmentation.count());
+    }
+    return vis::AddHeader(bgr, header);
 }
 
 // Nearest-neighbour resize, matching the synchronous mask path.
@@ -376,6 +393,11 @@ void AsyncSemantics::run() {
                 std::cerr << "Could not render frame " << result.input.frame
                           << ": " << error.what() << '\n';
             }
+        }
+        // Hand the submitted image on with a segmented result; the job's own
+        // reference is released either way.
+        if (result.status == SemanticFrameStatus::Segmented) {
+            result.image = job.image;
         }
         job.image.release();
         job.keypoints.clear();

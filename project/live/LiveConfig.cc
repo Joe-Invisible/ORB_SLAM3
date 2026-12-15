@@ -53,6 +53,8 @@ std::string LiveUsage() {
         << "  stereo / stereo-imu / rgbd still need acquisition backends.\n";
     os << "\nFeature filtering (mono/mono-IMU SLAM only):\n"
        << project_filtering::FilterUsage();
+    os << "\nObject tracking (with --async-semantics):\n"
+       << project_object::ObjectTrackingUsage();
     return os.str();
 }
 
@@ -62,6 +64,9 @@ LiveConfig ParseLiveConfig(int argc, char** argv) {
     cfg.output_dir = std::string(resultsRoot ? resultsRoot : ORB_PROJECT_RESULTS_ROOT) + "/live_results";
 
     for (int i = 1; i < argc; ++i) {
+        if (cfg.objects.consumeArgument(argc, argv, i)) {
+            continue;
+        }
         if (cfg.filter.consumeArgument(argc, argv, i)) {
             continue;
         }
@@ -140,6 +145,7 @@ LiveConfig ParseLiveConfig(int argc, char** argv) {
     }
 
     cfg.filter.validate();
+    cfg.objects.validate(cfg.filter.asyncSemantics);
     if (cfg.filter.enabled() && (!cfg.run_slam ||
         (cfg.sensor != LiveSensorMode::MONO && cfg.sensor != LiveSensorMode::MONO_IMU))) {
         throw std::runtime_error("Feature filtering requires mono/mono-IMU --slam");

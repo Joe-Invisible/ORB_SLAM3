@@ -26,7 +26,7 @@
  *   gap is recorded in semantic_frames.csv.
  *
  * Coordinates
- *   segmentation.labels is in original input-image coordinates.
+ *   image and segmentation.labels are in original input-image coordinates.
  *   ObjectFeature::keypoint is in the tracked image, which can be resized
  *   from the input image by the SLAM settings. Each feature's instance label
  *   was sampled at the keypoint after the label image was resized to the
@@ -97,6 +97,12 @@ struct ObjectFrameObservation {
 
     project_filtering::InstanceSegmentation segmentation;
 
+    // The original input image of this frame, as passed to System::Track*
+    // (colour or grayscale, before any SLAM resize). Shares the buffer
+    // copied for segmentation: treat it as read-only and clone before
+    // modifying. Empty if the observation was built without an image.
+    cv::Mat image;
+
     // One entry per keypoint of the frame, in Frame keypoint order.
     std::vector<ObjectFeature> features;
 };
@@ -110,6 +116,12 @@ class ObjectObservationSink {
 public:
     virtual ~ObjectObservationSink() = default;
     virtual void consume(ObjectFrameObservation&& observation) = 0;
+
+    // Optional annotated image of the latest processed observation, shown by
+    // the viewer in place of the segmentation preview. Called from the
+    // viewer thread, so implementations must be thread-safe. Empty when the
+    // sink has nothing to show.
+    virtual cv::Mat latestPreview() { return cv::Mat(); }
 };
 
 }  // namespace project_object

@@ -85,6 +85,8 @@ public:
     void SetAsyncSemantics(project_filtering::AsyncSemantics* worker);
     bool AsyncSemanticsEnabled() const { return mbAsyncSemanticsEnabled.load(); }
     cv::Mat LatestSegmentedFrame() const;
+    // Preview published by the object observation sink; empty without one.
+    cv::Mat LatestObjectFrame() const;
 
     // Receives per-frame object observations when async semantics is enabled.
     // Set before the first frame.

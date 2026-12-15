@@ -92,6 +92,10 @@ int main(int argc, char** argv) {
                 slam->setFrameFilter(std::move(frameFilter), cfg.filter.observeOnly,
                                      cfg.filter.asyncSemantics);
             }
+            if (cfg.objects.enabled) {
+                cfg.objects.writeMetadata(cfg.output_dir + "/object_tracking_config.json");
+                slam->setObjectTracking(cfg.objects.create(cfg.output_dir, cfg.viewer));
+            }
         }
 
         // Start live acquisition only after potentially expensive SLAM setup.

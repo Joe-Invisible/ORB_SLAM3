@@ -51,6 +51,10 @@ struct SemanticFrameResult {
     // Instance labels in original image coordinates. Empty when the provider
     // does not segment instances.
     InstanceSegmentation segmentation;
+
+    // The submitted image, filled only when status is Segmented. Shares the
+    // buffer copied at submission, so treat it as read-only.
+    cv::Mat image;
 };
 
 // Per-frame asynchronous segmentation worker.

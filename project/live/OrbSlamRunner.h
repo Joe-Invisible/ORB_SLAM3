@@ -2,6 +2,7 @@
 
 #include "LiveTypes.h"
 #include "project/filtering/FrameFilter.h"
+#include "project/object/ObjectTracking.h"
 
 #include <System.h>
 #include <Tracking.h>
@@ -28,6 +29,11 @@ public:
 
     void setFrameFilter(std::unique_ptr<project_filtering::FrameFilter> filter,
                         bool observeOnly = false, bool asyncSemantics = false);
+
+    // Feeds per-frame object observations to tracking. Requires async
+    // semantics, set before the first frame. finish() stops the tracking
+    // after SLAM shuts down.
+    void setObjectTracking(std::shared_ptr<project_object::ObjectTracking> tracking);
     bool process(const LiveFrame& frame);
     void finish();
 
@@ -50,6 +56,7 @@ private:
 
     std::unique_ptr<project_filtering::FrameFilter> filter_;
     bool observe_filter_ = false;
+    std::shared_ptr<project_object::ObjectTracking> object_tracking_;
     LiveSensorMode sensor_;
     std::string output_dir_;
     std::unique_ptr<ORB_SLAM3::System> slam_;
