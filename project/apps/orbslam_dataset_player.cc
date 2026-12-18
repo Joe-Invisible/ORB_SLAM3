@@ -441,8 +441,20 @@ int main(int argc, char** argv) {
 
         if (args.sensor == SENSOR_MONO) {
             // ORB-SLAM3's monocular examples conventionally save keyframes.
-            slam.SaveKeyFrameTrajectoryTUM(
-                joinPath(args.output_dir, "KeyFrameTrajectory.txt"));
+            const std::string keyframePath = joinPath(args.output_dir, "KeyFrameTrajectory.txt");
+            slam.SaveKeyFrameTrajectoryTUM(keyframePath);
+
+            // Also save every tracked frame of the largest map, for
+            // frame-level analysis. The EuRoC exporter accepts monocular
+            // input: timestamps are SLAM seconds * 1e9, poses are Twc relative
+            // to that map's first keyframe, and the scale is arbitrary.
+            // It must not run when no map has keyframes (see below).
+            std::ifstream keyframes(keyframePath);
+            if (keyframes.peek() != std::ifstream::traits_type::eof()) {
+                slam.SaveTrajectoryEuRoC(joinPath(args.output_dir, "CameraTrajectory.txt"));
+            } else {
+                std::cerr << "The final map has no keyframes; skipping CameraTrajectory.txt.\n";
+            }
         } else {
             // The upstream EuRoC exporters dereference an uninitialized map
             // pointer if no map retains keyframes. Use the safe current-map
