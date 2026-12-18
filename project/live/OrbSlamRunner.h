@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,7 +39,10 @@ public:
 
     // Serves the viewer to a browser when the config enables it. Throws if
     // the port cannot be bound. finish() stops it after SLAM shuts down.
-    void startRemoteViewer(const project_remote_viewer::RemoteViewerConfig& config);
+    // Then blocks until a page connects or keepWaiting() returns false;
+    // returns false only in the latter case.
+    bool startRemoteViewer(const project_remote_viewer::RemoteViewerConfig& config,
+                           const std::function<bool()>& keepWaiting);
     bool process(const LiveFrame& frame);
     void finish();
 

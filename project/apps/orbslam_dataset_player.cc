@@ -301,6 +301,10 @@ int main(int argc, char** argv) {
 
         // Null unless --remote-viewer. Stopped after shutdown, before saving.
         std::unique_ptr<project_remote_viewer::RemoteViewer> remoteViewer = args.remote.start(slam);
+        if (remoteViewer) {
+            // Ctrl+C while waiting ends the run through the playback loop.
+            args.remote.waitForViewer(*remoteViewer, []() { return running != 0; });
+        }
 
         std::size_t imu_index = 0;
         if (args.sensor == SENSOR_MONO_IMU && !args.irtsp) {

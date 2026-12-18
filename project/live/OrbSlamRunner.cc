@@ -161,11 +161,16 @@ void OrbSlamRunner::setObjectTracking(std::shared_ptr<project_object::ObjectTrac
     object_tracking_ = std::move(tracking);
 }
 
-void OrbSlamRunner::startRemoteViewer(const project_remote_viewer::RemoteViewerConfig& config) {
+bool OrbSlamRunner::startRemoteViewer(const project_remote_viewer::RemoteViewerConfig& config,
+                                      const std::function<bool()>& keepWaiting) {
     if (finished_ || !slam_) {
         throw std::logic_error("Start the remote viewer before finishing");
     }
     remote_viewer_ = config.start(*slam_);
+    if (!remote_viewer_) {
+        return true;
+    }
+    return config.waitForViewer(*remote_viewer_, keepWaiting);
 }
 
 bool OrbSlamRunner::process(const LiveFrame& frame) {

@@ -97,7 +97,8 @@ int main(int argc, char** argv) {
                 slam->setObjectTracking(
                     cfg.objects.create(cfg.output_dir, cfg.viewer || cfg.remote.enabled));
             }
-            slam->startRemoteViewer(cfg.remote);
+            // Ctrl+C while waiting ends the run through the acquisition loop.
+            slam->startRemoteViewer(cfg.remote, []() { return g_running != 0; });
         }
 
         // Start live acquisition only after potentially expensive SLAM setup.

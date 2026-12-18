@@ -81,11 +81,20 @@ std::unique_ptr<RemoteViewer> RemoteViewerConfig::start(ORB_SLAM3::System& syste
     return viewer;
 }
 
+bool RemoteViewerConfig::waitForViewer(const RemoteViewer& viewer,
+                                       const std::function<bool()>& keepWaiting) const {
+    std::cout << "Waiting for a viewer page to connect (Ctrl+C to quit)..." << std::endl;
+    const bool connected = viewer.waitForClient(keepWaiting);
+    std::cout << (connected ? "Viewer connected; starting.\n" : "Stopped while waiting.\n")
+              << std::flush;
+    return connected;
+}
+
 std::string RemoteViewerUsage() {
     const RemoteViewerOptions defaults;
     std::ostringstream usage;
     usage << "  --remote-viewer            Serve the viewer to a browser on another device "
-             "instead of opening local windows\n"
+             "instead of opening local windows; waits for a page to connect\n"
           << "  --remote-viewer-port N     TCP port of the remote viewer (default: "
           << defaults.port << ")\n"
           << "  --remote-viewer-fps X      Frame and status updates per second (default: "

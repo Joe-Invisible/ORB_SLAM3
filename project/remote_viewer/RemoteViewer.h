@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -54,6 +55,11 @@ public:
     unsigned short port() const;
     // Addresses a device on the local network can open, one per line.
     std::string describeAddresses() const;
+
+    // Blocks until at least one page is connected, checking every 100 ms.
+    // Returns true once a page is connected, or false as soon as
+    // keepWaiting() returns false (for example after Ctrl+C).
+    bool waitForClient(const std::function<bool()>& keepWaiting) const;
 
 private:
     void run();

@@ -97,6 +97,18 @@ unsigned short RemoteViewer::port() const {
     return server_.port();
 }
 
+bool RemoteViewer::waitForClient(const std::function<bool()>& keepWaiting) const {
+    const auto pollPeriod = std::chrono::milliseconds(100);
+
+    while (server_.clientCount() == 0) {
+        if (!keepWaiting()) {
+            return false;
+        }
+        std::this_thread::sleep_for(pollPeriod);
+    }
+    return true;
+}
+
 std::string RemoteViewer::describeAddresses() const {
     std::ostringstream text;
     ifaddrs* interfaces = nullptr;
