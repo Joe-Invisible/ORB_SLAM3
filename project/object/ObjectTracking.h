@@ -42,7 +42,10 @@
  *   With renderPreview, the worker draws each tracked frame for the viewer:
  *   every instance is filled and tagged with the colour and ID of its track,
  *   so a colour that stays on an object shows that matching kept its
- *   identity. latestPreview() returns the most recent drawing.
+ *   identity. With a state model, tracks that found no instance but are
+ *   predicted inside the image are outlined at their predicted box and
+ *   labelled with their visibility. latestPreview() returns the most recent
+ *   drawing.
  *
  * Logs, written to the output directory:
  *   object_frames.csv  one row per observation received:
@@ -53,10 +56,39 @@
  *     status; the other columns are -1.
  *   object_tracks.csv  one row per segmented instance of a tracked frame:
  *     sequence,frame,slam_timestamp_s,track,label,class_id,detection_score,
- *     box_x,box_y,box_w,box_h,created,match_score,hits,features,map_points
+ *     box_x,box_y,box_w,box_h,created,match_score,hits,features,map_points,
+ *     measured,centre_x,centre_y,centre_z,depth_inliers,truncated_h,
+ *     truncated_v,state_updated,nis,existence,colour_distance
  *     Box in original input-image pixels. hits is the track's hit count
  *     after this frame. features and map_points count the instance's
- *     keypoints and those with a tracked map point.
+ *     keypoints and those with a tracked map point. An instance that
+ *     started no track (state model: score or measurement too poor) has
+ *     track -1 and hits 0.
+ *     The remaining columns come from the state model: measured is 1 when
+ *     the instance has a valid 3D measurement, whose centre (camera frame,
+ *     metres) is left empty otherwise; truncated_h and truncated_v are 1
+ *     when the instance is cut off at its left or right, or top or bottom
+ *     (ObjectMeasurement); nis is -1 unless the track's state was updated
+ *     with it. Without a state model, measured and
+ *     state_updated are 0, nis is -1 and existence is 1. colour_distance
+ *     is the Bhattacharyya distance of the instance to its track's colour
+ *     model before the update, -1 without colour appearance or for a new
+ *     track.
+ *
+ *   object_states.csv  with a state model only; one row per live track
+ *     after each tracked frame, including tracks not matched in it:
+ *     sequence,frame,slam_timestamp_s,track,class_id,label,created,hits,
+ *     misses,existence,visibility,in_view,occluded,detection_probability,
+ *     state_map,position_x,position_y,position_z,velocity_x,velocity_y,
+ *     velocity_z,position_sigma,velocity_chi2,extent_1,extent_2,extent_3
+ *     label is the matched instance, or -1. visibility and the three
+ *     fractions describe the prediction into this frame, made before the
+ *     update (unknown for a track created in it). Position and velocity are
+ *     in the world frame of SLAM map state_map, after the update; they and
+ *     the following columns are empty while the state is not initialised.
+ *     velocity_chi2 tests "the object is static" (chi-square, 3 degrees of
+ *     freedom); extent_* are standard deviations of the object's spread
+ *     along its principal axes, largest first.
  */
 
 namespace project_object {
@@ -136,8 +168,12 @@ private:
     void writeDroppedRow(const DroppedFrame& dropped);
     void writeTrackRows(const ObjectFrameObservation& observation,
                         const std::vector<TrackAssignment>& assignments);
+    void writeStateRows(const ObjectFrameObservation& observation,
+                        const std::vector<TrackAssignment>& assignments);
     void renderPreview(const ObjectFrameObservation& observation,
                        const std::vector<TrackAssignment>& assignments);
+    void drawUnmatchedPredictions(cv::Mat& image,
+                                  const std::vector<TrackAssignment>& assignments) const;
 
     const ObjectTrack* findTrack(int id) const;
 
@@ -145,6 +181,7 @@ private:
     ObjectTrackManager manager_;
     std::ofstream framesLog_;
     std::ofstream tracksLog_;
+    std::ofstream statesLog_;   // open only with a state model
     bool haveFrame_ = false;
     unsigned long lastFrame_ = 0;
     long sequence_ = 0;

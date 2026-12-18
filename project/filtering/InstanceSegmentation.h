@@ -53,6 +53,8 @@ struct InstanceSegmentation {
         return instances.empty() ? 0 : instances.size() - 1;
     }
 
+    // owned refers to the portion of an instance mask that are not yet
+    // claimed by earlier, 
     void setNextInstanceLabel(cv::Rect box, cv::Mat owned, int classId, float score) {
         if (cv::countNonZero(owned) > 0) {
             labels(box).setTo(instances.size(), owned);

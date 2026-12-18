@@ -68,8 +68,10 @@ public:
 
     std::string name() const override { return "box_iou"; }
 
+    // measurements are not used.
     std::vector<TrackMatch> match(const ObjectTrackList& tracks,
-                                  const ObjectFrameObservation& frame) override;
+                                  const ObjectFrameObservation& frame,
+                                  const ObjectMeasurementList& measurements) override;
 
 private:
     BoxMatchOptions options_;

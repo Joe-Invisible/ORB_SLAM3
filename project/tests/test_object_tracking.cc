@@ -128,7 +128,8 @@ public:
     std::string name() const override { return "controlled"; }
 
     std::vector<TrackMatch> match(const ObjectTrackList& tracks,
-                                  const ObjectFrameObservation& frame) override {
+                                  const ObjectFrameObservation& frame,
+                                  const project_object::ObjectMeasurementList& measurements) override {
         {
             std::unique_lock<std::mutex> lock(control_->mutex);
             control_->framesSeen.push_back(frame.frame);
@@ -152,7 +153,7 @@ public:
             }
         }
 
-        return boxes_.match(tracks, frame);
+        return boxes_.match(tracks, frame, measurements);
     }
 
 private:

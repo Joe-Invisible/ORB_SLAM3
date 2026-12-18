@@ -1,6 +1,8 @@
 #include "project/object/ObjectTracking.h"
 #include "project/visualisation/InstanceOverlay.h"
 
+#include <opencv2/imgproc.hpp>
+
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
@@ -40,6 +42,16 @@ void WriteTimestamp(std::ostream& stream, double timestamp) {
     stream << std::setprecision(17) << timestamp << std::setprecision(previous);
 }
 
+// Writes ",x,y,z" for a vector, or ",,," when it is not available.
+void WriteVector(std::ostream& stream, const Eigen::Vector3d& vector, bool available) {
+    for (int i = 0; i < 3; ++i) {
+        stream << ',';
+        if (available) {
+            stream << vector(i);
+        }
+    }
+}
+
 }  // namespace
 
 ObjectTracking::ObjectTracking(ObjectTrackManager manager, const std::string& outputDir,
@@ -59,7 +71,21 @@ ObjectTracking::ObjectTracking(ObjectTrackManager manager, const std::string& ou
     framesLog_ << "sequence,frame,slam_timestamp_s,map,status,instances,matched,created,"
                   "live_tracks,queue_ms,update_ms\n";
     tracksLog_ << "sequence,frame,slam_timestamp_s,track,label,class_id,detection_score,"
-                  "box_x,box_y,box_w,box_h,created,match_score,hits,features,map_points\n";
+                  "box_x,box_y,box_w,box_h,created,match_score,hits,features,map_points,"
+                  "measured,centre_x,centre_y,centre_z,depth_inliers,truncated_h,truncated_v,"
+                  "state_updated,nis,existence,colour_distance\n";
+
+    if (manager_.hasStateModel()) {
+        statesLog_.open(outputDir + "/object_states.csv");
+        if (!statesLog_) {
+            throw std::runtime_error("ObjectTracking: cannot open object_states.csv in " +
+                                     outputDir);
+        }
+        statesLog_ << "sequence,frame,slam_timestamp_s,track,class_id,label,created,hits,"
+                      "misses,existence,visibility,in_view,occluded,detection_probability,"
+                      "state_map,position_x,position_y,position_z,velocity_x,velocity_y,"
+                      "velocity_z,position_sigma,velocity_chi2,extent_1,extent_2,extent_3\n";
+    }
 
     worker_ = std::thread(&ObjectTracking::run, this);
 }
@@ -116,6 +142,9 @@ void ObjectTracking::stop() {
 
     framesLog_.flush();
     tracksLog_.flush();
+    if (statesLog_.is_open()) {
+        statesLog_.flush();
+    }
 }
 
 ObjectTracking::Statistics ObjectTracking::statistics() const {
@@ -193,6 +222,9 @@ void ObjectTracking::process(const Job& job) {
 
     writeFrameRow(observation, FrameStatusName(status), assignments, queueMs, updateMs);
     writeTrackRows(observation, assignments);
+    if (manager_.hasStateModel() && status == FrameStatus::Tracked) {
+        writeStateRows(observation, assignments);
+    }
 
     if (options_.renderPreview && status == FrameStatus::Tracked) {
         renderPreview(observation, assignments);
@@ -267,26 +299,83 @@ void ObjectTracking::writeTrackRows(const ObjectFrameObservation& observation,
                                     const std::vector<TrackAssignment>& assignments) {
     // assignments[0] is the background placeholder.
     for (std::size_t label = 1; label < assignments.size(); ++label) {
-        const TrackAssignment& assignment = assignments[label];
-        const ObjectTrack* track = findTrack(assignment.track);
-        if (!track) {
+        const project_filtering::Instance& instance = observation.segmentation.instances[label];
+        if (!instance.isValid()) {
             continue;
         }
 
-        const project_filtering::Instance& instance = observation.segmentation.instances[label];
-        const std::vector<ObjectFeature>& features = track->last.features;
+        const TrackAssignment& assignment = assignments[label];
+        const ObjectTrack* track = findTrack(assignment.track);
+
+        // A matched or created track's last observation is this instance;
+        // an instance without a track is observed here only for the log.
+        const ObjectInstanceObservation unassigned =
+            track ? ObjectInstanceObservation()
+                  : ObserveInstance(observation, static_cast<int>(label));
+        const ObjectInstanceObservation& observed = track ? track->last : unassigned;
+
+        const std::vector<ObjectFeature>& features = observed.features;
         const long mapPoints = std::count_if(features.begin(), features.end(),
                                              [](const ObjectFeature& feature) {
                                                  return feature.hasMapPoint();
                                              });
+        const ObjectMeasurement& measurement = observed.measurement;
 
         tracksLog_ << sequence_ << ',' << observation.frame << ',';
         WriteTimestamp(tracksLog_, observation.timestamp);
-        tracksLog_ << ',' << track->id << ',' << label << ',' << instance.classId << ','
-                   << instance.score << ',' << instance.box.x << ',' << instance.box.y << ','
+        tracksLog_ << ',' << (track ? track->id : -1) << ',' << label << ','
+                   << instance.classId << ',' << instance.score << ','
+                   << instance.box.x << ',' << instance.box.y << ','
                    << instance.box.width << ',' << instance.box.height << ','
                    << (assignment.created ? 1 : 0) << ',' << assignment.score << ','
-                   << track->hits << ',' << features.size() << ',' << mapPoints << '\n';
+                   << (track ? track->hits : 0) << ',' << features.size() << ','
+                   << mapPoints << ',' << (measurement.valid ? 1 : 0);
+        WriteVector(tracksLog_, measurement.centre, measurement.valid);
+        tracksLog_ << ',' << measurement.inliers
+                   << ',' << (measurement.truncatedHorizontally ? 1 : 0)
+                   << ',' << (measurement.truncatedVertically ? 1 : 0)
+                   << ',' << (assignment.stateUpdated ? 1 : 0) << ',' << assignment.nis
+                   << ',' << (track ? track->existence : 0.0)
+                   << ',' << assignment.colourDistance << '\n';
+    }
+}
+
+void ObjectTracking::writeStateRows(const ObjectFrameObservation& observation,
+                                    const std::vector<TrackAssignment>& assignments) {
+    for (const ObjectTrack& track : manager_.tracks()) {
+        int label = -1;
+        bool created = false;
+        for (std::size_t i = 1; i < assignments.size(); ++i) {
+            if (assignments[i].track == track.id) {
+                label = static_cast<int>(i);
+                created = assignments[i].created;
+            }
+        }
+
+        const ObjectPrediction& prediction = track.prediction;
+        const ObjectState& state = track.state;
+
+        statesLog_ << sequence_ << ',' << observation.frame << ',';
+        WriteTimestamp(statesLog_, observation.timestamp);
+        statesLog_ << ',' << track.id << ',' << track.classId << ',' << label << ','
+                   << (created ? 1 : 0) << ',' << track.hits << ',' << track.misses << ','
+                   << track.existence << ','
+                   << ObjectVisibilityName(prediction.visibility) << ','
+                   << prediction.inView << ',' << prediction.occluded << ','
+                   << prediction.detectionProbability << ',';
+
+        if (!state.initialised) {
+            statesLog_ << ",,,,,,,,,,,\n";
+            continue;
+        }
+
+        const Eigen::Vector3d axes = ExtentAxes(state);
+        statesLog_ << state.map;
+        WriteVector(statesLog_, state.position(), true);
+        WriteVector(statesLog_, state.velocity(), true);
+        statesLog_ << ',' << PositionSigma(state) << ',' << VelocityChiSquare(state);
+        WriteVector(statesLog_, axes, true);
+        statesLog_ << '\n';
     }
 }
 
@@ -327,6 +416,7 @@ void ObjectTracking::renderPreview(const ObjectFrameObservation& observation,
     try {
         cv::Mat bgr = vis::ToBgr(observation.image);
         vis::DrawInstances(bgr, observation.segmentation, annotations, style);
+        drawUnmatchedPredictions(bgr, assignments);
 
         std::ostringstream header;
         header << "Object tracks (" << manager_.matcher().name() << ")  |  frame "
@@ -344,6 +434,36 @@ void ObjectTracking::renderPreview(const ObjectFrameObservation& observation,
 
     std::lock_guard<std::mutex> lock(mutex_);
     latestPreview_ = std::move(preview);
+}
+
+// Outlines the predicted box of every live track that found no instance in
+// this frame but is predicted inside the image, e.g. while occluded.
+void ObjectTracking::drawUnmatchedPredictions(cv::Mat& image,
+                                              const std::vector<TrackAssignment>& assignments) const {
+    for (const ObjectTrack& track : manager_.tracks()) {
+        const bool matched = std::any_of(assignments.begin(), assignments.end(),
+                                         [&track](const TrackAssignment& assignment) {
+                                             return assignment.track == track.id;
+                                         });
+        const ObjectPrediction& prediction = track.prediction;
+        if (matched || !prediction.available ||
+            prediction.visibility == ObjectVisibility::OutOfView) {
+            continue;
+        }
+
+        const cv::Rect box = cv::Rect(prediction.box) & cv::Rect(0, 0, image.cols, image.rows);
+        if (box.area() <= 0) {
+            continue;
+        }
+
+        const cv::Scalar color = project_visualisation::PaletteColor(track.id);
+        cv::rectangle(image, box, color, 1, cv::LINE_AA);
+
+        const std::string text = "ID " + std::to_string(track.id) + " " +
+                                 ObjectVisibilityName(prediction.visibility);
+        const cv::Point origin(box.x + 2, std::max(box.y + 12, 12));
+        cv::putText(image, text, origin, cv::FONT_HERSHEY_SIMPLEX, 0.4, color, 1, cv::LINE_AA);
+    }
 }
 
 // Tracks are ordered by ID. Every track assigned in the latest update is

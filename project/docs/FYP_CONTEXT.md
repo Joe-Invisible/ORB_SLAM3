@@ -45,3 +45,9 @@ visual-inertial, and future algorithms.
 
 The live runner is being generalized so sensor modes can eventually include
 monocular, monocular-inertial, stereo and RGB-D.
+
+## Object tracking design
+
+The proposed representation of dynamic objects and their evolution over time,
+including the monocular range cues measured so far, is in
+[`OBJECT_REPRESENTATION.md`](OBJECT_REPRESENTATION.md).

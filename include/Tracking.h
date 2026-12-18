@@ -223,7 +223,9 @@ protected:
     // Track() call, applied to the keyframe built from that frame (if any),
     // and joined with the snapshot into an object observation.
     void SubmitSemanticFrame(const cv::Mat& image);
-    void RecordSemanticFrame();
+    // depth: the RGB-D depth image of the current frame, CV_32F in metres;
+    // empty for other sensors.
+    void RecordSemanticFrame(const cv::Mat& depth = cv::Mat());
     void RegisterSemanticKeyFrame(KeyFrame* keyframe);
     void ApplySemanticResults(Map* map);
     void ApplySemanticToKeyFrame(KeyFrame* keyframe, project_filtering::SemanticFrameResult& result,

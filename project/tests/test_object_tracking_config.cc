@@ -183,6 +183,127 @@ void TestMetadata(const std::string& directory) {
     Require(static_cast<int>(metadata["max_misses"]) == 2, "Default max_misses recorded");
 }
 
+void TestGaussianOptions() {
+    ObjectTrackingConfig config;
+    Parse(config, {"--object-tracking", "--object-matcher", "gaussian",
+                   "--object-birth-score", "0.6", "--object-gate", "9",
+                   "--object-accel-noise", "2", "--object-half-thickness", "0.1",
+                   "--object-max-position-sigma", "0.8"});
+
+    Require(config.matcher == ObjectTrackingConfig::Matcher::Gaussian, "--object-matcher");
+    Require(config.matcherName() == "gaussian", "Matcher name");
+    Require(std::fabs(config.state.birthMinScore - 0.6f) < 1e-6f, "--object-birth-score");
+    Require(std::fabs(config.gaussian.gateChiSquare - 9.0) < 1e-6, "--object-gate");
+    Require(std::fabs(config.state.state.accelerationNoise - 2.0) < 1e-6, "--object-accel-noise");
+    Require(std::fabs(config.depth.halfThickness - 0.1f) < 1e-6f, "--object-half-thickness");
+    Require(std::fabs(config.state.maxPositionSigma - 0.8) < 1e-6,
+            "--object-max-position-sigma");
+    Require(config.effectiveTrackOptions().maxFrameGap ==
+                ObjectTrackingConfig::GaussianDefaultFrameGap,
+            "Gaussian frame gap default");
+
+    config.validate(true, true);
+    RequireInvalid([&]() { config.validate(true, false); }, "Gaussian requires RGB-D input");
+
+    ObjectTrackingConfig explicitGap;
+    Parse(explicitGap, {"--object-tracking", "--object-matcher", "gaussian",
+                        "--object-max-frame-gap", "12"});
+    Require(explicitGap.effectiveTrackOptions().maxFrameGap == 12, "Explicit frame gap is kept");
+
+    ObjectTrackingConfig badName;
+    RequireInvalid([&]() { Parse(badName, {"--object-matcher", "kalman"}); },
+                   "Unknown matcher name");
+
+    ObjectTrackingConfig gaussianOnBox;
+    Parse(gaussianOnBox, {"--object-tracking", "--object-gate", "9"});
+    RequireInvalid([&]() { gaussianOnBox.validate(true, true); },
+                   "Gaussian options require the gaussian matcher");
+
+    ObjectTrackingConfig missesOnGaussian;
+    Parse(missesOnGaussian, {"--object-tracking", "--object-matcher", "gaussian",
+                             "--object-max-misses", "3"});
+    RequireInvalid([&]() { missesOnGaussian.validate(true, true); },
+                   "--object-max-misses does not apply to gaussian");
+
+    ObjectTrackingConfig badScore;
+    Parse(badScore, {"--object-tracking", "--object-matcher", "gaussian",
+                     "--object-birth-score", "1.5"});
+    RequireInvalid([&]() { badScore.validate(true, true); }, "Birth score above 1");
+}
+
+void TestAppearanceOptions(const std::string& directory) {
+    ObjectTrackingConfig geometric;
+    Parse(geometric, {"--object-tracking", "--object-matcher", "gaussian"});
+    Require(geometric.appearance == ObjectTrackingConfig::Appearance::None,
+            "Gaussian is geometric only by default");
+
+    ObjectTrackingConfig colour;
+    Parse(colour, {"--object-tracking", "--object-matcher", "gaussian",
+                   "--object-appearance", "colour", "--object-colour-max-distance", "0.5",
+                   "--object-colour-sigma", "0.3"});
+    colour.validate(true, true);
+    Require(colour.appearance == ObjectTrackingConfig::Appearance::Colour, "--object-appearance");
+    Require(std::fabs(colour.gaussian.maxColourDistance - 0.5) < 1e-6,
+            "--object-colour-max-distance");
+    Require(std::fabs(colour.gaussian.colourSigma - 0.3) < 1e-6, "--object-colour-sigma");
+
+    const std::string path = directory + "/object_tracking_config.json";
+    colour.writeMetadata(path);
+    cv::FileStorage metadata(path, cv::FileStorage::READ);
+    Require(std::string(metadata["appearance"]) == "colour", "Appearance recorded");
+    Require(std::fabs(static_cast<double>(metadata["colour"]["max_distance"]) - 0.5) < 1e-6,
+            "Colour options recorded");
+
+    ObjectTrackingConfig badName;
+    RequireInvalid([&]() { Parse(badName, {"--object-appearance", "texture"}); },
+                   "Unknown appearance");
+
+    ObjectTrackingConfig onBox;
+    Parse(onBox, {"--object-tracking", "--object-appearance", "colour"});
+    RequireInvalid([&]() { onBox.validate(true, true); }, "Appearance requires gaussian");
+
+    ObjectTrackingConfig tuningWithoutColour;
+    Parse(tuningWithoutColour, {"--object-tracking", "--object-matcher", "gaussian",
+                                "--object-colour-sigma", "0.3"});
+    RequireInvalid([&]() { tuningWithoutColour.validate(true, true); },
+                   "Colour options require --object-appearance colour");
+
+    ObjectTrackingConfig badDistance;
+    Parse(badDistance, {"--object-tracking", "--object-matcher", "gaussian",
+                        "--object-appearance", "colour", "--object-colour-max-distance", "1.5"});
+    RequireInvalid([&]() { badDistance.validate(true, true); }, "Distance above 1");
+}
+
+void TestGaussianSinkAndMetadata(const std::string& directory) {
+    ObjectTrackingConfig config;
+    Parse(config, {"--object-tracking", "--object-matcher", "gaussian", "--object-gate", "9"});
+
+    const std::shared_ptr<ObjectTracking> tracking = config.create(directory, false);
+    Require(tracking != nullptr, "A gaussian sink is created");
+    tracking->consume(PersonFrame(1, 10));
+    tracking->stop();
+    Require(std::ifstream(directory + "/object_states.csv").good(),
+            "The gaussian sink writes object_states.csv");
+
+    // PersonFrame has no depth, so the person starts no track.
+    Require(LoggedTrackIds(directory) == std::vector<int>{-1},
+            "An instance without depth is logged without a track");
+
+    const std::string path = directory + "/object_tracking_config.json";
+    config.writeMetadata(path);
+
+    cv::FileStorage metadata(path, cv::FileStorage::READ);
+    Require(metadata.isOpened(), "Gaussian metadata is readable JSON");
+    Require(std::string(metadata["matcher"]) == "gaussian", "Gaussian matcher recorded");
+    Require(std::fabs(static_cast<double>(metadata["gate_chi_square"]) - 9.0) < 1e-6,
+            "Gate recorded");
+    Require(static_cast<int>(metadata["max_frame_gap"]) ==
+                static_cast<int>(ObjectTrackingConfig::GaussianDefaultFrameGap),
+            "Effective frame gap recorded");
+    Require(!metadata["state"]["acceleration_noise_m2_s3"].empty(), "State options recorded");
+    Require(!metadata["depth"]["half_thickness_m"].empty(), "Depth options recorded");
+}
+
 }  // namespace
 
 int main() {
@@ -200,6 +321,9 @@ int main() {
         TestRejectsBadInput();
         TestCreateAppliesOptions(path);
         TestMetadata(path);
+        TestGaussianOptions();
+        TestGaussianSinkAndMetadata(path);
+        TestAppearanceOptions(path);
         std::cout << "test_object_tracking_config passed" << std::endl;
     } catch (const std::exception& error) {
         std::cerr << "test_object_tracking_config failed: " << error.what() << std::endl;
@@ -208,6 +332,7 @@ int main() {
 
     std::remove((path + "/object_frames.csv").c_str());
     std::remove((path + "/object_tracks.csv").c_str());
+    std::remove((path + "/object_states.csv").c_str());
     std::remove((path + "/object_tracking_config.json").c_str());
     rmdir(directory);
     return result;

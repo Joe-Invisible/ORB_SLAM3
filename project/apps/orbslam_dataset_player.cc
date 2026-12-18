@@ -102,8 +102,12 @@ Args parseArgs(int argc, char** argv) {
             "Usage: orbslam_dataset_player VOCAB SETTINGS DATASET "
             "[--sensor mono|mono-imu|rgbd] [--absolute-timestamps] [--realtime|--fast] "
             "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--mask-cache DIR | --semantic-model FILE] [--observe-masks|--async-semantics] "
-            "[--object-tracking [--object-min-iou X] [--object-max-misses N] "
-            "[--object-max-frame-gap N] [--object-queue N]] "
+            "[--object-tracking [--object-matcher box_iou|gaussian] [--object-min-iou X] "
+            "[--object-max-misses N] [--object-max-frame-gap N] [--object-queue N] "
+            "[--object-birth-score X] [--object-gate X] [--object-accel-noise X] "
+            "[--object-half-thickness X] [--object-max-position-sigma X] "
+            "[--object-appearance none|colour [--object-colour-max-distance X] "
+            "[--object-colour-sigma X]]] "
             "[--remote-viewer [--remote-viewer-port N] [--remote-viewer-fps X]] "
             "[--check-atlas|--resave-atlas]");
     }
@@ -155,7 +159,7 @@ Args parseArgs(int argc, char** argv) {
         }
     }
     a.filter.validate();
-    a.objects.validate(a.filter.asyncSemantics);
+    a.objects.validate(a.filter.asyncSemantics, a.sensor == SENSOR_RGBD);
     a.remote.validate();
     if (a.remote.enabled) {
         // The browser takes the place of the local Pangolin and OpenCV windows.
@@ -353,6 +357,8 @@ int main(int argc, char** argv) {
             const std::chrono::steady_clock::time_point begin =
                 std::chrono::steady_clock::now();
 
+            // with --async-semantics, filter is nullptr after 
+            // EnableAsyncSemantics, so no blocking segmentation.
             if (filter) {
                 auto result = filter->process({image, camera[i].filename,
                                                dataset.camera()[i].timestamp_ns});

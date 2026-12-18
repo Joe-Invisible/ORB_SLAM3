@@ -217,7 +217,7 @@ void TestMatcherAdapter() {
     frame.segmentation.setNextInstanceLabel(cv::Rect(80, 0, 10, 10), full, Chair, 0.9f);
 
     BoxIoUMatcher matcher;
-    const std::vector<TrackMatch> matches = matcher.match(tracks, frame);
+    const std::vector<TrackMatch> matches = matcher.match(tracks, frame, {});
 
     Require(matches.size() == 1, "Only the person overlaps its track");
     Require(matches[0].track == 1, "Match refers to the track index, not the track ID");

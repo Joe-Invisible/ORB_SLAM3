@@ -1574,8 +1574,10 @@ Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat& imRGB, const cv::Mat& imD,
     if (semanticImage)
         SubmitSemanticFrame(*semanticImage);
     Track();
+    // imDepth is either newly converted here or the copy that System made
+    // of the caller's depth, so object tracking may keep it without copying.
     if (semanticImage)
-        RecordSemanticFrame();
+        RecordSemanticFrame(imDepth);
 
     return mCurrentFrame.GetPose();
 }
@@ -1936,7 +1938,7 @@ void Tracking::SubmitSemanticFrame(const cv::Mat& image)
     mbCurrentFrameSubmitted = true;
 }
 
-void Tracking::RecordSemanticFrame()
+void Tracking::RecordSemanticFrame(const cv::Mat& depth)
 {
     if (!mpAsyncSemantics || !mbCurrentFrameSubmitted)
         return;
@@ -1951,6 +1953,16 @@ void Tracking::RecordSemanticFrame()
     snapshot.hasPose = mCurrentFrame.HasPose();
     if (snapshot.hasPose)
         snapshot.Tcw = mCurrentFrame.GetPose();
+    if (mCurrentFrame.mpReferenceKF)
+        snapshot.referenceKeyframe = static_cast<long>(mCurrentFrame.mpReferenceKF->mnId);
+
+    snapshot.camera.fx = mK.at<float>(0, 0);
+    snapshot.camera.fy = mK.at<float>(1, 1);
+    snapshot.camera.cx = mK.at<float>(0, 2);
+    snapshot.camera.cy = mK.at<float>(1, 2);
+    snapshot.camera.distortion = mDistCoef.clone();
+    snapshot.camera.imageSize = mImGray.size();
+    snapshot.depth = depth;
 
     const int count = mCurrentFrame.N;
     snapshot.features.resize(count);

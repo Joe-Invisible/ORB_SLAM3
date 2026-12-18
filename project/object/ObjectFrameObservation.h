@@ -32,6 +32,10 @@
  *   was sampled at the keypoint after the label image was resized to the
  *   tracked image size (nearest neighbour).
  *
+ *   depth and camera are in tracked-image coordinates as well. Masks and
+ *   boxes map onto them by the ratio of camera.imageSize to the input image
+ *   size.
+ *
  * Pose and map points
  *   Tcw and the map point positions are copied when tracking of this frame
  *   finished. Later bundle adjustment or loop closure does not update them.
@@ -68,6 +72,26 @@ struct ObjectFeature {
     bool hasMapPoint() const { return mapPoint >= 0; }
 };
 
+// Pinhole calibration of the tracked image, as used by ORB-SLAM3 tracking
+// (Tracking::mK and mDistCoef).
+struct ObjectCamera {
+    float fx = 0.0f;
+    float fy = 0.0f;
+    float cx = 0.0f;
+    float cy = 0.0f;
+
+    // OpenCV distortion coefficients (k1, k2, p1, p2[, k3]) of the tracked
+    // image; all zero when ORB-SLAM3 does not undistort.
+    cv::Mat distortion;
+
+    // Size of the tracked image, which can differ from the input image.
+    cv::Size imageSize;
+
+    bool isValid() const {
+        return fx > 0.0f && fy > 0.0f && imageSize.area() > 0;
+    }
+};
+
 struct ObjectFrameObservation {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
@@ -80,6 +104,11 @@ struct ObjectFrameObservation {
 
     // KeyFrame::mnId created from this frame, or -1 if none.
     long keyframe = -1;
+
+    // KeyFrame::mnId of the frame's reference keyframe when it was tracked,
+    // or -1 if it had none. Recorded so measurements can later be anchored
+    // to keyframes instead of the world frame.
+    long referenceKeyframe = -1;
 
     // Tracking state was OK for this frame.
     bool tracked = false;
@@ -102,6 +131,15 @@ struct ObjectFrameObservation {
     // copied for segmentation: treat it as read-only and clone before
     // modifying. Empty if the observation was built without an image.
     cv::Mat image;
+
+    // Calibration of the tracked image.
+    ObjectCamera camera;
+
+    // RGB-D only: depth registered to the tracked image, CV_32FC1 in metres
+    // (Z along the optical axis), 0 where the sensor gave no depth. Same
+    // size as camera.imageSize. Empty for other sensors. Shares the buffer
+    // tracked by SLAM: read-only.
+    cv::Mat depth;
 
     // One entry per keypoint of the frame, in Frame keypoint order.
     std::vector<ObjectFeature> features;

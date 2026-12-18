@@ -2,6 +2,7 @@
 #define OBJECT_MATCHER_H_
 
 #include "project/object/ObjectFrameObservation.h"
+#include "project/object/ObjectMeasurement.h"
 #include "project/object/ObjectTrack.h"
 
 #include <string>
@@ -30,6 +31,8 @@ struct TrackMatch {
 // proposes correspondences. Implementations may use anything in the frame
 // observation (image, boxes, masks, features, map points, pose) and anything
 // in the tracks' last observations, which keep their frame's image too.
+// With a state model, each track's prediction into the current frame and
+// each instance's 3D measurement are available as well.
 //
 // Contract for match():
 //   - Each track index and each instance label appears at most once.
@@ -53,8 +56,12 @@ public:
 
     // tracks are the live tracks, all last matched before frame.frame.
     // frame.segmentation.available() is true.
+    //
+    // measurements holds one entry per instance label when the track manager
+    // has a measurement source, and is empty otherwise.
     virtual std::vector<TrackMatch> match(const ObjectTrackList& tracks,
-                                          const ObjectFrameObservation& frame) = 0;
+                                          const ObjectFrameObservation& frame,
+                                          const ObjectMeasurementList& measurements) = 0;
 };
 
 }  // namespace project_object

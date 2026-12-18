@@ -150,7 +150,7 @@ LiveConfig ParseLiveConfig(int argc, char** argv) {
     }
 
     cfg.filter.validate();
-    cfg.objects.validate(cfg.filter.asyncSemantics);
+    cfg.objects.validate(cfg.filter.asyncSemantics, cfg.sensor == LiveSensorMode::RGBD);
     cfg.remote.validate();
     if (cfg.remote.enabled) {
         if (!cfg.run_slam) {

@@ -3,6 +3,8 @@
 
 #include "project/filtering/InstanceSegmentation.h"
 #include "project/object/ObjectFrameObservation.h"
+#include "project/object/ObjectMeasurement.h"
+#include "project/object/ObjectState.h"
 
 #include <opencv2/core.hpp>
 #include <Eigen/Core>
@@ -52,6 +54,10 @@ struct ObjectInstanceObservation {
     // keypoint order. Keypoints are in tracked-image coordinates, which may
     // be scaled from the box and mask coordinates.
     std::vector<ObjectFeature> features;
+
+    // 3D measurement of this instance; invalid when the track manager has
+    // no measurement source or the instance could not be measured.
+    ObjectMeasurement measurement;
 };
 
 // Builds the record for one instance label of a segmented frame.
@@ -76,6 +82,22 @@ struct ObjectTrack {
 
     // Consecutive updates without a match. 0 right after a match.
     int misses = 0;
+
+    // Existence probability r in [0, 1]. Stays 1 when the track manager
+    // runs without a state model, where misses decide deletion instead.
+    double existence = 1.0;
+
+    // Geometric state, and its prediction into the latest segmented frame.
+    // Only used when the track manager runs with a state model; state is
+    // uninitialised until the track has a valid measurement in a frame with
+    // a pose, and again after a change of SLAM map.
+    ObjectState state;
+    ObjectPrediction prediction;
+
+    // Colour appearance model: the colour histograms of the matched
+    // instances, blended over time. Empty unless the track manager uses
+    // colour appearance, or before the first instance with a histogram.
+    ColourHistogram appearance;
 
     // The most recent instance matched to this track. last.frame is the
     // frame of the last match.

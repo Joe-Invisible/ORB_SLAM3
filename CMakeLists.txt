@@ -530,6 +530,10 @@ set_target_properties(test_instance_overlay PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 add_library(project_object_tracking STATIC
     project/object/ObjectTrack.cc
     project/object/BoxIoUMatcher.cc
+    project/object/ColourAppearance.cc
+    project/object/DepthMeasurement.cc
+    project/object/ObjectState.cc
+    project/object/GaussianMatcher.cc
     project/object/ObjectTrackManager.cc
     project/object/ObjectTracking.cc
     project/object/ObjectTrackingConfig.cc
@@ -555,6 +559,22 @@ set_target_properties(test_object_track_manager PROPERTIES RUNTIME_OUTPUT_DIRECT
 add_executable(test_object_tracking EXCLUDE_FROM_ALL project/tests/test_object_tracking.cc)
 target_link_libraries(test_object_tracking project_object_tracking)
 set_target_properties(test_object_tracking PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_colour_appearance EXCLUDE_FROM_ALL project/tests/test_colour_appearance.cc)
+target_link_libraries(test_colour_appearance project_object_tracking)
+set_target_properties(test_colour_appearance PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_depth_measurement EXCLUDE_FROM_ALL project/tests/test_depth_measurement.cc)
+target_link_libraries(test_depth_measurement project_object_tracking)
+set_target_properties(test_depth_measurement PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_object_state EXCLUDE_FROM_ALL project/tests/test_object_state.cc)
+target_link_libraries(test_object_state project_object_tracking)
+set_target_properties(test_object_state PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_gaussian_tracking EXCLUDE_FROM_ALL project/tests/test_gaussian_tracking.cc)
+target_link_libraries(test_gaussian_tracking project_object_tracking)
+set_target_properties(test_gaussian_tracking PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 # Remote viewer: serves a web page that shows the running system on another
 # device (tablet, phone) and streams frames and the map to it over WebSocket.

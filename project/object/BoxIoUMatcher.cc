@@ -91,7 +91,10 @@ BoxIoUMatcher::BoxIoUMatcher(const BoxMatchOptions& options) :
     options_(options) {}
 
 std::vector<TrackMatch> BoxIoUMatcher::match(const ObjectTrackList& tracks,
-                                             const ObjectFrameObservation& frame) {
+                                             const ObjectFrameObservation& frame,
+                                             const ObjectMeasurementList& measurements) {
+    (void)measurements;
+
     // trackBoxes[i] is the last instance of tracks[i], so BoxMatch::previous
     // is a track index.
     std::vector<Instance> trackBoxes;

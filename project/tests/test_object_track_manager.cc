@@ -109,7 +109,8 @@ public:
     std::string name() const override { return "scripted"; }
 
     std::vector<TrackMatch> match(const ObjectTrackList& tracks,
-                                  const ObjectFrameObservation& frame) override {
+                                  const ObjectFrameObservation& frame,
+                                  const project_object::ObjectMeasurementList&) override {
         tracksSeen = tracks.size();
         imageSeen = frame.image.data;
         return next;
