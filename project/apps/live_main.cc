@@ -90,7 +90,8 @@ int main(int argc, char** argv) {
             if (frameFilter) {
                 cfg.filter.writeMetadata(cfg.output_dir + "/filter_config.json");
                 slam->setFrameFilter(std::move(frameFilter), cfg.filter.observeOnly,
-                                     cfg.filter.asyncSemantics);
+                                     cfg.filter.asyncSemantics,
+                                     cfg.viewer || cfg.remote.enabled);
             }
             if (cfg.objects.enabled) {
                 cfg.objects.writeMetadata(cfg.output_dir + "/object_tracking_config.json");

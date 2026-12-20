@@ -29,8 +29,11 @@ public:
     OrbSlamRunner(const OrbSlamRunner&) = delete;
     OrbSlamRunner& operator=(const OrbSlamRunner&) = delete;
 
+    // renderPreview draws the latest segmented frame for a local or remote
+    // viewer; it applies to async semantics only.
     void setFrameFilter(std::unique_ptr<project_filtering::FrameFilter> filter,
-                        bool observeOnly = false, bool asyncSemantics = false);
+                        bool observeOnly = false, bool asyncSemantics = false,
+                        bool renderPreview = false);
 
     // Feeds per-frame object observations to tracking. Requires async
     // semantics, set before the first frame. finish() stops the tracking

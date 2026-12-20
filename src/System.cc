@@ -544,7 +544,8 @@ void System::ResetActiveMap()
 }
 
 void System::EnableAsyncSemantics(std::unique_ptr<project_filtering::FrameFilter> filter,
-                                  const std::string& outputDir)
+                                  const std::string& outputDir,
+                                  bool renderPreview)
 {
     if (mSensor != MONOCULAR && mSensor != IMU_MONOCULAR && mSensor != RGBD && mSensor != IMU_RGBD)
         throw std::invalid_argument("Async semantics requires monocular or RGB-D input");
@@ -552,7 +553,7 @@ void System::EnableAsyncSemantics(std::unique_ptr<project_filtering::FrameFilter
         throw std::logic_error("Enable async semantics once, before the first frame");
 
     mpAsyncSemantics = std::make_shared<project_filtering::AsyncSemantics>(
-        std::move(filter), outputDir, mpViewer != nullptr);
+        std::move(filter), outputDir, renderPreview);
     mpTracker->SetAsyncSemantics(mpAsyncSemantics.get());
 }
 

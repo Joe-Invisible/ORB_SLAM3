@@ -150,9 +150,11 @@ public:
     // This function must be called before saving the trajectory.
     void Shutdown();
 
-    // Configure before submitting the first frame.
+    // Configure before submitting the first frame. renderPreview draws the
+    // latest segmented frame for a local or remote viewer.
     void EnableAsyncSemantics(std::unique_ptr<project_filtering::FrameFilter> filter,
-                              const std::string& outputDir);
+                              const std::string& outputDir,
+                              bool renderPreview);
     // Requires async semantics. Configure before submitting the first frame.
     void SetObjectObservationSink(std::shared_ptr<project_object::ObjectObservationSink> sink);
     bool isShutDown();

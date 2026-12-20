@@ -288,7 +288,8 @@ int main(int argc, char** argv) {
 
         ORB_SLAM3::System slam(args.vocabulary, args.settings, orb_sensor, args.viewer);
         if (args.filter.asyncSemantics) {
-            slam.EnableAsyncSemantics(std::move(filter), args.output_dir);
+            slam.EnableAsyncSemantics(std::move(filter), args.output_dir,
+                                      args.viewer || args.remote.enabled);
         }
 
         // Tracking also holds the sink; this handle stops it after shutdown.

@@ -138,7 +138,8 @@ OrbSlamRunner::convertImu(const std::vector<LiveImuSample>& input) const {
 }
 
 void OrbSlamRunner::setFrameFilter(std::unique_ptr<project_filtering::FrameFilter> filter,
-                                    bool observeOnly, bool asyncSemantics) {
+                                    bool observeOnly, bool asyncSemantics,
+                                    bool renderPreview) {
     if (frame_count_ || finished_) {
         throw std::logic_error("Configure filtering before the first frame");
     }
@@ -146,7 +147,7 @@ void OrbSlamRunner::setFrameFilter(std::unique_ptr<project_filtering::FrameFilte
         throw std::invalid_argument("Filtering currently supports mono and mono-IMU");
     }
     if (asyncSemantics) {
-        slam_->EnableAsyncSemantics(std::move(filter), output_dir_);
+        slam_->EnableAsyncSemantics(std::move(filter), output_dir_, renderPreview);
         return;
     }
     filter_ = std::move(filter);
