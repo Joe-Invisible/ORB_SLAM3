@@ -3447,7 +3447,9 @@ bool Tracking::TrackLocalMap()
         const double sinceInit = imuInitialized ? mCurrentFrame.mTimeStamp - t0IMU : -1.0;
         const bool earlyMonoImu = mSensor == System::IMU_MONOCULAR &&
                                   imuInitialized && sinceInit >= 0.0 && sinceInit <= 3.0;
-        if(earlyMonoImu || (inertial && !success))
+        // Also log every frame before IMU initialization, to compare inlier
+        // support across initialization attempts.
+        if(earlyMonoImu || (inertial && (!success || !imuInitialized)))
         {
             const float poseCorrection = (poseAfterOptimization.inverse().translation() -
                                           poseBeforeOptimization.inverse().translation()).norm();
