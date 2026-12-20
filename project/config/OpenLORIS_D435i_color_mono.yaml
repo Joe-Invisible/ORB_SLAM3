@@ -1,0 +1,53 @@
+%YAML:1.0
+
+# OpenLORIS-Scene, RealSense D435i colour camera (848x480, 30 FPS), for
+# monocular ORB-SLAM3.
+#
+# Intrinsics are the RealSense factory calibration from the dataset's
+# sensors.yaml (d400_color_optical_frame). Its intrinsics row is ordered
+# fx, cx, fy, cy; distortion is zero. The values below were copied from
+# market1-1/sensors.yaml. The aligned depth images are registered to this
+# camera and scaled by 1000 (millimetres).
+#
+# ORB extractor and viewer settings follow Examples/Monocular/TUM3.yaml.
+
+File.version: "1.0"
+
+Camera.type: "PinHole"
+
+Camera1.fx: 616.80273437500000
+Camera1.fy: 616.75103759765625
+Camera1.cx: 435.03417968750000
+Camera1.cy: 242.90113830566406
+
+Camera1.k1: 0.0
+Camera1.k2: 0.0
+Camera1.p1: 0.0
+Camera1.p2: 0.0
+
+Camera.width: 848
+Camera.height: 480
+
+Camera.fps: 30
+
+# Channel order of the images given to ORB-SLAM3: 0 BGR, 1 RGB. The player
+# reads PNGs with OpenCV, which returns BGR. (TUM3.yaml uses 1; this only
+# changes the greyscale conversion weights.)
+Camera.RGB: 0
+
+ORBextractor.nFeatures: 1000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 20
+ORBextractor.minThFAST: 7
+
+Viewer.KeyFrameSize: 0.05
+Viewer.KeyFrameLineWidth: 1.0
+Viewer.GraphLineWidth: 0.9
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.08
+Viewer.CameraLineWidth: 3.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -0.7
+Viewer.ViewpointZ: -1.8
+Viewer.ViewpointF: 500.0
