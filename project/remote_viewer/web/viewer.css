@@ -52,6 +52,7 @@ body {
 /* Layout: map on the left, images on the right; stacked in portrait. */
 
 #layout {
+  position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
@@ -146,4 +147,34 @@ button.toggle.active {
   color: #777b84;
   font-size: 12px;
   pointer-events: none;
+}
+
+/* Shown over the map and images while no run is connected */
+
+#waiting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(18, 19, 22, 0.92);
+  text-align: center;
+}
+
+#waiting[hidden] {
+  display: none;
+}
+
+#waiting h1 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+#waiting p {
+  margin: 0;
+  color: #a9adb6;
+  line-height: 1.5;
 }

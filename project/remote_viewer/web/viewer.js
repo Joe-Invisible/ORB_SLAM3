@@ -355,6 +355,7 @@
   const previewImage = document.getElementById("preview");
   const previewFigure = document.getElementById("preview-figure");
   const connectionBadge = document.getElementById("connection");
+  const waitingOverlay = document.getElementById("waiting");
   const stateBadge = document.getElementById("tracking-state");
   const countsText = document.getElementById("counts");
   const rateText = document.getElementById("rate");
@@ -436,9 +437,12 @@
   }
 
   function setConnected(connected) {
-    connectionBadge.textContent = connected ? "Connected" : "Disconnected, retrying";
+    connectionBadge.textContent = connected ? "Connected" : "Waiting";
     connectionBadge.classList.toggle("connected", connected);
     connectionBadge.classList.toggle("disconnected", !connected);
+
+    // Cover the last view of a finished run so it does not look live.
+    waitingOverlay.hidden = connected;
   }
 
   function connect() {
