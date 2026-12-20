@@ -1,0 +1,65 @@
+%YAML:1.0
+
+# Bonn RGB-D Dynamic Dataset (Palazzolo et al., IROS 2019), RGB-D ORB-SLAM3.
+# https://www.ipb.uni-bonn.de/data/rgbd-dynamic-dataset/
+#
+# Intrinsics and distortion are the RGB calibration published on the dataset
+# page (fx, fy, cx, cy, d0..d4). The page does not name the distortion model.
+# The coefficients are read here in the OpenCV / TUM order k1, k2, p1, p2, k3;
+# k3 (d4) is zero, so it is omitted.
+#
+# The page states the depth images are already registered to the RGB images.
+# It does not give a depth scale. Sampled depth medians of 11000-14500 in
+# rgbd_bonn_person_tracking give 2.2-2.9 m at 5000 units per metre, which
+# fits the room, so the TUM factor 5000 is used.
+#
+# Stereo.b and Stereo.ThDepth are copied from Examples/RGB-D/TUM3.yaml, so the
+# close/far depth threshold (40 * 0.0747 m = 2.99 m) matches the TUM
+# experiments. The sensor's own baseline is not stated on the dataset page.
+#
+# ORB extractor and viewer settings follow Examples/RGB-D/TUM3.yaml.
+
+File.version: "1.0"
+
+Camera.type: "PinHole"
+
+Camera1.fx: 542.822841
+Camera1.fy: 542.576870
+Camera1.cx: 315.593520
+Camera1.cy: 237.756098
+
+Camera1.k1: 0.039903
+Camera1.k2: -0.099343
+Camera1.p1: -0.000730
+Camera1.p2: -0.000144
+
+Camera.width: 640
+Camera.height: 480
+
+Camera.fps: 30
+
+# Channel order of the images given to ORB-SLAM3: 0 BGR, 1 RGB. The player
+# reads PNGs with OpenCV, which returns BGR. TUM3.yaml uses 1, which only
+# swaps the red and blue weights of the greyscale conversion.
+Camera.RGB: 0
+
+Stereo.ThDepth: 40.0
+Stereo.b: 0.0747
+RGBD.DepthMapFactor: 5000.0
+
+ORBextractor.nFeatures: 1000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 20
+ORBextractor.minThFAST: 7
+
+Viewer.KeyFrameSize: 0.05
+Viewer.KeyFrameLineWidth: 1.0
+Viewer.GraphLineWidth: 0.9
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.08
+Viewer.CameraLineWidth: 3.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -0.7
+Viewer.ViewpointZ: -1.8
+Viewer.ViewpointF: 500.0

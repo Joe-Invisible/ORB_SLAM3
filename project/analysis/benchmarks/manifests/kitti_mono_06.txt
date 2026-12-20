@@ -1,0 +1,8 @@
+# KITTI odometry, left colour camera (image_2), monocular. Paths are local to
+# the development machine. Fetched with project/tools/fetch_kitti_odometry.py
+# and prepared with project/tools/prepare_kitti_odometry.py, which also writes
+# each sequence's settings.yaml from its own P2 and image size.
+# Ground-truth timestamps equal the image timestamps; Sim(3) alignment because
+# monocular scale is arbitrary. Only the largest map's frames are exported.
+#
+06      /home/joe/slam/datasets/kitti_ready/06 /home/joe/slam/datasets/kitti_ready/06/settings.yaml mono  sim3      0.01

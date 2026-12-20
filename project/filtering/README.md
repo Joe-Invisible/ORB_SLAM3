@@ -287,6 +287,45 @@ not segmentation accuracy or SLAM improvement. The square input differs from
 the Python `.pt` predictor's default rectangular optimization; use
 `rect=False, imgsz=640, retina_masks=True` for a like-for-like reference.
 
+## Bonn RGB-D Dynamic replay
+
+The [Bonn RGB-D Dynamic Dataset](https://www.ipb.uni-bonn.de/data/rgbd-dynamic-dataset/)
+uses the TUM file layout, so the same preparation tool applies. Every archive
+checked lists 2–6 depth images in `depth.txt` that it does not contain, so
+pass `--skip-missing-images`:
+
+```bash
+python3 project/tools/prepare_tum_rgbd.py \
+  ../datasets/bonn/rgbd_bonn_person_tracking \
+  --output ../datasets/bonn_ready/person_tracking --skip-missing-images
+```
+
+`project/config/Bonn_RGBD.yaml` holds the published RGB calibration. The
+depth factor 5000 was inferred from depth values because the dataset page
+does not state it. `Stereo.b` and `Stereo.ThDepth` are TUM3's, so the
+close/far threshold matches the TUM runs.
+
+`project/analysis/benchmarks/run_bonn_semantic.sh` runs the unfiltered,
+synchronous and asynchronous configurations, and evaluates ATE with
+`evo_ape --align --t_max_diff 0.02`.
+`summarise_bonn_semantic.py` tabulates the repeated runs.
+
+Ground-truth notes, checked on `person_tracking`:
+
+- **Association window.** Ground truth is about 30 Hz, and its timestamps
+  are 8–25 ms from the image timestamps. evo's default 10 ms window kept
+  352 of 580 poses; 20 ms keeps 579.
+- **Body frame.** `groundtruth.txt` gives the motion-capture marker body,
+  not the camera. Relative rotations fit a fixed body rotation of about
+  172°. It matches, row for row, the `T_ROS·T_m` that the dataset page gives
+  for its reconstruction evaluation.
+  - This does not change ATE or RPE magnitudes.
+  - Anything that uses ground-truth orientation directly must apply it,
+    for example projecting ground truth into images.
+- **Lever arm.** The published 1.9 cm marker-to-camera offset changed
+  filtered ATE by at most 1.3 mm. Ground truth is therefore used unchanged,
+  as in published Bonn results.
+
 ## Asynchronous semantics
 
 Pass `--async-semantics --semantic-model MODEL.onnx` to `live_runner`,

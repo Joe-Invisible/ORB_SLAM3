@@ -17,8 +17,15 @@ def timestamp_ns(value):
     return int(nanoseconds)
 
 
-def read_images(source, name):
+def read_images(source, name, skip_missing=False):
+    """Read a TUM image list as (timestamp_ns, relative path) records.
+
+    With skip_missing, listed images absent from disk are left out and
+    reported instead of failing. Some Bonn RGB-D Dynamic sequences list depth
+    images that their archives do not contain.
+    """
     records = []
+    missing = []
     for line in (source / name).read_text().splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
             continue
@@ -30,12 +37,19 @@ def read_images(source, name):
         if relative.is_absolute() or '..' in relative.parts or any(c in key for c in ',"\r\n'):
             raise ValueError('Require a safe source-relative image filename')
         if not (source / relative).is_file():
-            raise ValueError(f'Missing source image: {key}')
+            if not skip_missing:
+                raise ValueError(f'Missing source image: {key}')
+            missing.append(key)
+            continue
         if records and time <= records[-1][0]:
             raise ValueError(f'{name} timestamps must be strictly increasing')
         records.append((time, key))
     if not records:
         raise ValueError(f'No images in {name}')
+    if missing:
+        print(f'Skipped {len(missing)} images listed in {name} but missing on disk:')
+        for key in missing:
+            print(f'  {key}')
     return records
 
 
@@ -63,10 +77,10 @@ def associate(rgb, depth, max_difference_ns):
     return sorted(pairs)
 
 
-def prepare(source, output, max_difference_ns=20_000_000):
+def prepare(source, output, max_difference_ns=20_000_000, skip_missing=False):
     source, output = Path(source).resolve(), Path(output).resolve()
-    rgb = read_images(source, 'rgb.txt')
-    depth = read_images(source, 'depth.txt')
+    rgb = read_images(source, 'rgb.txt', skip_missing)
+    depth = read_images(source, 'depth.txt', skip_missing)
     pairs = associate(rgb, depth, max_difference_ns)
     if len(pairs) < 2:
         raise ValueError('Fewer than two matched RGB-D frames')
@@ -99,8 +113,11 @@ def main():
     parser.add_argument('source', type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--max-difference', default='0.02', help='Strict pairing tolerance in seconds')
+    parser.add_argument('--skip-missing-images', action='store_true',
+                        help='Leave out listed images that are missing on disk, and report them')
     args = parser.parse_args()
-    prepare(args.source, args.output, timestamp_ns(args.max_difference))
+    prepare(args.source, args.output, timestamp_ns(args.max_difference),
+            args.skip_missing_images)
 
 
 if __name__ == '__main__':

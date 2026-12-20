@@ -1,0 +1,9 @@
+# OpenLORIS-Scene people sequences, RGB-D. Paths are local to the development
+# machine. Datasets prepared with project/tools/prepare_openloris.py.
+# Ground truth is ~40 Hz planar base_link pose from LiDAR SLAM, converted to
+# the colour camera; 20 ms association window.
+#
+# name      dataset_dir                                     settings                                                                  sensor alignment t_max_diff
+market1-1   /home/joe/slam/datasets/openloris/market1-1_ready /home/joe/slam/ORB_SLAM3/project/config/OpenLORIS_D435i_color_rgbd.yaml       rgbd   se3       0.02
+cafe1-1     /home/joe/slam/datasets/openloris/cafe1-1_ready   /home/joe/slam/ORB_SLAM3/project/config/OpenLORIS_cafe_D435i_color_rgbd.yaml  rgbd   se3       0.02
+cafe1-2     /home/joe/slam/datasets/openloris/cafe1-2_ready   /home/joe/slam/ORB_SLAM3/project/config/OpenLORIS_cafe_D435i_color_rgbd.yaml  rgbd   se3       0.02
