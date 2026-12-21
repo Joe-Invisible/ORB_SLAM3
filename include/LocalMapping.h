@@ -217,6 +217,15 @@ protected:
     float GravityFreeAccelerationRms(const std::vector<KeyFrame*>& vpKF, const Eigen::Matrix3d& Rwg);
     void ScaleRefinement();
 
+    // Project option (IMU.LifetimeRefinement): inertial-only refinement of
+    // the whole map with fixed poses, repeated for as long as the map lives.
+    // Upstream stops ScaleRefinement at mTinit = 50 s or 200 keyframes.
+    // Starts one interval after the second inertial BA (VIBA 2).
+    void LifetimeRefinement();
+
+    // mTinit at which the next lifetime refinement is due.
+    float mfNextLifetimeRefinement = 0.f;
+
     bool bInitializing;
 
     Eigen::MatrixXd infoInertial;

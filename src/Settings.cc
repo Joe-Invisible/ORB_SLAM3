@@ -487,6 +487,20 @@ namespace ORB_SLAM3 {
         if(found){
             initMinAcceleration_ = readParameter<float>(fSettings,"IMU.InitMinAcceleration",found,false);
         }
+
+        // Project option (default 0 = off, upstream schedule): repeat the
+        // inertial-only refinement for the whole life of the map, every
+        // LifetimeRefinementInterval seconds (see Tracking.h for the modes).
+        lifetimeRefinement_ = 0;
+        readParameter<int>(fSettings,"IMU.LifetimeRefinement",found,false);
+        if(found){
+            lifetimeRefinement_ = readParameter<int>(fSettings,"IMU.LifetimeRefinement",found,false);
+        }
+        lifetimeRefinementInterval_ = 10.f;
+        readParameter<float>(fSettings,"IMU.LifetimeRefinementInterval",found,false);
+        if(found){
+            lifetimeRefinementInterval_ = readParameter<float>(fSettings,"IMU.LifetimeRefinementInterval",found,false);
+        }
     }
 
     void Settings::readRGBD(cv::FileStorage& fSettings) {
@@ -692,6 +706,9 @@ namespace ORB_SLAM3 {
                 output << "\t-IMU init check: mode " << settings.initCheckMode_
                        << ", min relative scale rise " << settings.initMinRelativeScaleRise_
                        << ", min acceleration " << settings.initMinAcceleration_ << " m/s^2" << endl;
+            if(settings.lifetimeRefinement_ > 0)
+                output << "\t-Lifetime inertial refinement: mode " << settings.lifetimeRefinement_
+                       << ", every " << settings.lifetimeRefinementInterval_ << " s" << endl;
         }
 
         if(settings.sensor_ == System::RGBD || settings.sensor_ == System::IMU_RGBD){

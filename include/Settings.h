@@ -99,6 +99,8 @@ namespace ORB_SLAM3 {
         int initCheckMode() {return initCheckMode_;}
         float initMinRelativeScaleRise() {return initMinRelativeScaleRise_;}
         float initMinAcceleration() {return initMinAcceleration_;}
+        int lifetimeRefinement() {return lifetimeRefinement_;}
+        float lifetimeRefinementInterval() {return lifetimeRefinementInterval_;}
 
         float depthMapFactor() {return depthMapFactor_;}
 
@@ -208,6 +210,8 @@ namespace ORB_SLAM3 {
         int initCheckMode_ = 0;
         float initMinRelativeScaleRise_ = 0.f;
         float initMinAcceleration_ = 0.f;
+        int lifetimeRefinement_ = 0;
+        float lifetimeRefinementInterval_ = 10.f;
 
         /*
          * RGBD stuff

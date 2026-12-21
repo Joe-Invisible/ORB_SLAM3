@@ -144,6 +144,16 @@ public:
     float InitMinRelativeScaleRise() const { return mfInitMinRelativeScaleRise; }
     float InitMinAcceleration() const { return mfInitMinAcceleration; }
 
+    // Project option read by LocalMapping::LifetimeRefinement. Poses stay
+    // fixed in both active modes.
+    enum eLifetimeRefinement{
+        LIFETIME_REFINEMENT_OFF=0,      // upstream schedule (ScaleRefinement)
+        LIFETIME_REFINEMENT_SCALE=1,    // scale and gravity direction
+        LIFETIME_REFINEMENT_JOINT=2     // also velocities and one pair of biases
+    };
+    int LifetimeRefinementMode() const { return mnLifetimeRefinement; }
+    float LifetimeRefinementInterval() const { return mfLifetimeRefinementInterval; }
+
     // Tracking states
     enum eTrackingState{
         SYSTEM_NOT_READY=-1,
@@ -392,6 +402,11 @@ protected:
     int mnInitCheckMode = 0;
     float mfInitMinRelativeScaleRise = 0.f;
     float mfInitMinAcceleration = 0.f;
+
+    // Project option: inertial refinement over the whole life of the map
+    // (an eLifetimeRefinement value) and its period in seconds.
+    int mnLifetimeRefinement = LIFETIME_REFINEMENT_OFF;
+    float mfLifetimeRefinementInterval = 10.f;
 
     //New KeyFrame rules (according to fps)
     int mMinFrames;

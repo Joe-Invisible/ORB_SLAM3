@@ -262,12 +262,15 @@ void LocalMapping::Run()
                                 else
                                     InitializeIMU(0.f, 0.f, true);
 
+                                mfNextLifetimeRefinement = mTinit + mpTracker->LifetimeRefinementInterval();
+
                                 cout << "end VIBA 2" << endl;
                             }
                         }
 
                         // scale refinement
-                        if (((mpAtlas->KeyFramesInMap())<=200) &&
+                        if (mpTracker->LifetimeRefinementMode() == Tracking::LIFETIME_REFINEMENT_OFF &&
+                                ((mpAtlas->KeyFramesInMap())<=200) &&
                                 ((mTinit>25.0f && mTinit<25.5f)||
                                 (mTinit>35.0f && mTinit<35.5f)||
                                 (mTinit>45.0f && mTinit<45.5f)||
@@ -279,6 +282,9 @@ void LocalMapping::Run()
                         }
                     }
                 }
+
+                if (mbInertial && mbMonocular)
+                    LifetimeRefinement();
             }
 
 #ifdef REGISTER_TIMES
@@ -1870,6 +1876,9 @@ void LocalMapping::ScaleRefinement()
     Optimizer::InertialOptimization(mpAtlas->GetCurrentMap(), mRwg, mScale);
     std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
 
+    cout << "[IMU SCALE REFINEMENT] t=" << mpCurrentKeyFrame->mTimeStamp
+         << " KFs=" << N << " scale=" << mScale << endl;
+
     if (mScale<1e-1) // 1e-1
     {
         cout << "scale too small" << endl;
@@ -1904,7 +1913,128 @@ void LocalMapping::ScaleRefinement()
     return;
 }
 
+void LocalMapping::LifetimeRefinement()
+{
+    const int mode = mpTracker->LifetimeRefinementMode();
+    if(mode == Tracking::LIFETIME_REFINEMENT_OFF || mTinit < mfNextLifetimeRefinement)
+        return;
 
+    Map* pMap = mpCurrentKeyFrame->GetMap();
+    if(!pMap->isImuInitialized() || !pMap->GetIniertialBA2())
+        return;
+    if(!IsTrackingMap(pMap) || mpTracker->mState != Tracking::OK)
+        return;
+
+    const bool bJoint = mode == Tracking::LIFETIME_REFINEMENT_JOINT;
+    const vector<KeyFrame*> vpKFs = pMap->GetAllKeyFrames();
+
+    // The joint optimization writes velocities and biases into the keyframes.
+    // Keep the previous values so that a discarded estimate can be undone.
+    struct InertialState
+    {
+        Eigen::Vector3f velocity;
+        IMU::Bias bias;
+    };
+    vector<InertialState> vPreviousStates;
+    if(bJoint)
+    {
+        vPreviousStates.reserve(vpKFs.size());
+        for(KeyFrame* pKF : vpKFs)
+            vPreviousStates.push_back({pKF->GetVelocity(), pKF->GetImuBias()});
+    }
+
+    Eigen::Matrix3d Rwg = Eigen::Matrix3d::Identity();
+    double scale = 1.0;
+    Eigen::Vector3d bg = mpCurrentKeyFrame->GetGyroBias().cast<double>();
+    Eigen::Vector3d ba = mpCurrentKeyFrame->GetAccBias().cast<double>();
+
+    const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    if(bJoint)
+    {
+        // Same estimate as the inertial-only step of VIBA 2 (no bias priors).
+        Eigen::MatrixXd covInertial = Eigen::MatrixXd::Zero(9,9);
+        Optimizer::InertialOptimization(pMap, Rwg, scale, bg, ba, mbMonocular, covInertial, false, false, 0.f, 0.f);
+    }
+    else
+    {
+        // Same estimate as the upstream ScaleRefinement.
+        Optimizer::InertialOptimization(pMap, Rwg, scale);
+    }
+    const std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
+    const double optimizationMs = std::chrono::duration<double,std::milli>(t1 - t0).count();
+
+    // Tracking holds this mutex while it processes a frame, so it can neither
+    // use the map nor insert keyframes until the correction is complete.
+    unique_lock<mutex> lock(pMap->mMutexMapUpdate);
+
+    bool bResetPending;
+    {
+        unique_lock<mutex> lockReset(mMutexReset);
+        bResetPending = mbResetRequested || mbResetRequestedActiveMap;
+    }
+
+    // A stop request can come from loop closing, whose correction is computed
+    // for the current map frame: the map must not be rescaled before it.
+    const bool bInterrupted = bResetPending || stopRequested() || !IsTrackingMap(pMap);
+    const bool bValid = std::isfinite(scale) && scale >= 0.1;
+    const bool bDiscard = bInterrupted || !bValid;
+
+    cout << "[IMU LIFETIME] mode=" << mode
+         << " t=" << mpCurrentKeyFrame->mTimeStamp
+         << " mTinit=" << mTinit
+         << " KFs=" << vpKFs.size()
+         << " scale=" << scale
+         << " gravity_deg=" << Eigen::AngleAxisd(Rwg).angle() * 180.0 / M_PI
+         << " bg=[" << bg.transpose() << "]"
+         << " ba=[" << ba.transpose() << "]"
+         << " ms=" << optimizationMs
+         << (bInterrupted ? " -> interrupted" : (bValid ? " -> apply" : " -> invalid")) << endl;
+
+    // An interrupted refinement is tried again at the next keyframe.
+    if(!bInterrupted)
+        mfNextLifetimeRefinement = mTinit + mpTracker->LifetimeRefinementInterval();
+
+    if(bDiscard)
+    {
+        for(size_t i = 0; i < vPreviousStates.size(); ++i)
+        {
+            KeyFrame* pKF = vpKFs[i];
+            if(pKF->isBad())
+                continue;
+
+            pKF->SetVelocity(vPreviousStates[i].velocity);
+            pKF->SetNewBias(vPreviousStates[i].bias);
+            if(pKF->mpImuPreintegrated)
+                pKF->mpImuPreintegrated->Reintegrate();
+        }
+        return;
+    }
+
+    // Insert the keyframes queued meanwhile, so that they are corrected with
+    // the map (upstream's ScaleRefinement deletes them instead).
+    const IMU::Bias bias(ba(0), ba(1), ba(2), bg(0), bg(1), bg(2));
+    while(CheckNewKeyFramesOfMap(pMap))
+    {
+        ProcessNewKeyFrame();
+        if(bJoint)
+        {
+            mpCurrentKeyFrame->SetNewBias(bias);
+            if(mpCurrentKeyFrame->mpImuPreintegrated)
+                mpCurrentKeyFrame->mpImuPreintegrated->Reintegrate();
+        }
+    }
+
+    // As in upstream, a scale change below 0.2 % is not applied. The joint
+    // mode always is, because its velocities and biases have changed.
+    if(bJoint || fabs(scale - 1.0) > 0.002)
+    {
+        const Sophus::SE3f Tgw(Rwg.cast<float>().transpose(), Eigen::Vector3f::Zero());
+        pMap->ApplyScaledRotation(Tgw, scale, true);
+        mpTracker->UpdateFrameIMU(scale, mpCurrentKeyFrame->GetImuBias(), mpCurrentKeyFrame);
+    }
+
+    pMap->IncreaseChangeIndex();
+}
 
 bool LocalMapping::IsInitializing()
 {

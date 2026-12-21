@@ -622,6 +622,8 @@ void Tracking::newParameterLoader(Settings *settings) {
     mnInitCheckMode = settings->initCheckMode();
     mfInitMinRelativeScaleRise = settings->initMinRelativeScaleRise();
     mfInitMinAcceleration = settings->initMinAcceleration();
+    mnLifetimeRefinement = settings->lifetimeRefinement();
+    mfLifetimeRefinementInterval = settings->lifetimeRefinementInterval();
     mImuFreq = settings->imuFrequency();
     mImuPer = 0.001; //1.0 / (double) mImuFreq;     //TODO: ESTO ESTA BIEN?
     float Ng = settings->noiseGyro();
@@ -1387,6 +1389,15 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
         mfInitMinAcceleration = node.real();
     if(mnInitCheckMode > 0)
         cout << "IMU init check: mode " << mnInitCheckMode << endl;
+    node = fSettings["IMU.LifetimeRefinement"];
+    if(!node.empty() && node.isInt())
+        mnLifetimeRefinement = node.operator int();
+    node = fSettings["IMU.LifetimeRefinementInterval"];
+    if(!node.empty() && node.isReal())
+        mfLifetimeRefinementInterval = node.real();
+    if(mnLifetimeRefinement > 0)
+        cout << "Lifetime inertial refinement: mode " << mnLifetimeRefinement
+             << ", every " << mfLifetimeRefinementInterval << " s" << endl;
 
 
 
