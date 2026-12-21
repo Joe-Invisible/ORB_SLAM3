@@ -104,6 +104,7 @@ namespace ORB_SLAM3 {
         int windowedBA() {return windowedBA_;}
         int windowedBAKeyFrames() {return windowedBAKeyFrames_;}
         float windowedBAInterval() {return windowedBAInterval_;}
+        std::string windowedBAExportDirectory() {return windowedBAExportDirectory_;}
 
         float depthMapFactor() {return depthMapFactor_;}
 
@@ -218,6 +219,7 @@ namespace ORB_SLAM3 {
         int windowedBA_ = 0;
         int windowedBAKeyFrames_ = 100;
         float windowedBAInterval_ = 5.f;
+        std::string windowedBAExportDirectory_;
 
         /*
          * RGBD stuff

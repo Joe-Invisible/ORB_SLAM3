@@ -65,6 +65,20 @@ struct WindowedBAObservation
     double inverseSigma2 = 1.0;
 };
 
+struct WindowedBAOptions
+{
+    int iterations = 10;
+
+    // Huber threshold of the inertial terms, on the square root of their
+    // chi-square (9 degrees of freedom). 0 turns the robust kernel off. The
+    // default is that of Optimizer::FullInertialBA.
+    double inertialHuber = 4.1134;
+
+    // Optimize, drop the observations beyond the 95 % chi-square threshold,
+    // and optimize again without a robust kernel on the visual terms.
+    bool rejectVisualOutliers = false;
+};
+
 struct WindowedBAResult
 {
     // False if the window is unusable or the optimization failed. The
@@ -82,6 +96,16 @@ struct WindowedBAResult
     // noise model is too optimistic, and so is relativeScaleSigma.
     double imuChi2PerComponent = 0.0;
 
+    // The same for the median keyframe interval, and separately for the
+    // rotation, velocity and position errors (means).
+    double imuChi2Median = 0.0;
+    Eigen::Vector3d imuChi2Parts = Eigen::Vector3d::Zero();
+
+    // Mean squared normalized reprojection error per component, over the
+    // observations within the 95 % threshold, and the share beyond it.
+    double visualChi2PerComponent = 0.0;
+    double visualOutlierShare = 0.0;
+
     // Robust cost before and after the optimization.
     double initialCost = 0.0;
     double finalCost = 0.0;
@@ -91,6 +115,6 @@ struct WindowedBAResult
 WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFrames,
                                          std::vector<Eigen::Vector3d>& points,
                                          const std::vector<WindowedBAObservation>& observations,
-                                         int iterations);
+                                         const WindowedBAOptions& options);
 
 } // namespace ORB_SLAM3

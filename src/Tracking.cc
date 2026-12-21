@@ -627,6 +627,7 @@ void Tracking::newParameterLoader(Settings *settings) {
     mnWindowedBA = settings->windowedBA();
     mnWindowedBAKeyFrames = settings->windowedBAKeyFrames();
     mfWindowedBAInterval = settings->windowedBAInterval();
+    msWindowedBAExportDirectory = settings->windowedBAExportDirectory();
     mImuFreq = settings->imuFrequency();
     mImuPer = 0.001; //1.0 / (double) mImuFreq;     //TODO: ESTO ESTA BIEN?
     float Ng = settings->noiseGyro();
@@ -1410,6 +1411,9 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
     node = fSettings["IMU.WindowedBAInterval"];
     if(!node.empty() && node.isReal())
         mfWindowedBAInterval = node.real();
+    node = fSettings["IMU.WindowedBAExportDirectory"];
+    if(!node.empty() && node.isString())
+        msWindowedBAExportDirectory = node.string();
     if(mnWindowedBA > 0)
         cout << "Windowed visual-inertial BA: mode " << mnWindowedBA << ", " << mnWindowedBAKeyFrames
              << " keyframes, every " << mfWindowedBAInterval << " s" << endl;

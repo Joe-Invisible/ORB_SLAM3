@@ -163,6 +163,7 @@ public:
     int WindowedBAMode() const { return mnWindowedBA; }
     int WindowedBAKeyFrames() const { return mnWindowedBAKeyFrames; }
     float WindowedBAInterval() const { return mfWindowedBAInterval; }
+    const std::string& WindowedBAExportDirectory() const { return msWindowedBAExportDirectory; }
 
     // Tracking states
     enum eTrackingState{
@@ -423,6 +424,7 @@ protected:
     int mnWindowedBA = WINDOWED_BA_OFF;
     int mnWindowedBAKeyFrames = 100;
     float mfWindowedBAInterval = 5.f;
+    std::string msWindowedBAExportDirectory; // empty = no export
 
     //New KeyFrame rules (according to fps)
     int mMinFrames;

@@ -519,6 +519,12 @@ namespace ORB_SLAM3 {
         if(found){
             windowedBAInterval_ = readParameter<float>(fSettings,"IMU.WindowedBAInterval",found,false);
         }
+        // Existing directory in which every window is saved before it is
+        // solved (default: none).
+        readParameter<string>(fSettings,"IMU.WindowedBAExportDirectory",found,false);
+        if(found){
+            windowedBAExportDirectory_ = readParameter<string>(fSettings,"IMU.WindowedBAExportDirectory",found,false);
+        }
     }
 
     void Settings::readRGBD(cv::FileStorage& fSettings) {

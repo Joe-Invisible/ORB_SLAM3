@@ -3,10 +3,12 @@
 // given a visual map with the wrong scale, a tilted gravity direction, noisy
 // poses and points, and no knowledge of the IMU bias.
 
+#include "project/inertial/WindowedBAFile.h"
 #include "project/inertial/WindowedInertialBA.h"
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -230,7 +232,9 @@ Scenario MakeScenario(const Motion& motion, const ScenarioOptions& options, Geom
 
 WindowedBAResult Solve(Scenario& scenario, int iterations = 20)
 {
-    return SolveWindowedInertialBA(scenario.keyFrames, scenario.points, scenario.observations, iterations);
+    WindowedBAOptions options;
+    options.iterations = iterations;
+    return SolveWindowedInertialBA(scenario.keyFrames, scenario.points, scenario.observations, options);
 }
 
 // Upstream ORB-SLAM3 uses the parent edge with fixed poses only, so the pose
@@ -370,7 +374,34 @@ void TestRejectsUnusableWindows(GeometricCamera* camera)
 
     std::vector<WindowedBAKeyFrame> noKeyFrames;
     std::vector<Vector3d> noPoints;
-    Require(!SolveWindowedInertialBA(noKeyFrames, noPoints, {}, 10).valid, "an empty window must be rejected");
+    Require(!SolveWindowedInertialBA(noKeyFrames, noPoints, {}, WindowedBAOptions()).valid, "an empty window must be rejected");
+}
+
+void TestFileRoundTrip(GeometricCamera* camera)
+{
+    Scenario scenario = MakeScenario(Walking(), ScenarioOptions(), camera, 5);
+    WindowedBAFile saved;
+    for (size_t i = 0; i < scenario.keyFrames.size(); ++i)
+        saved.timestamps.push_back(i * kKeyFramePeriod);
+    saved.keyFrames = scenario.keyFrames;
+    saved.points = scenario.points;
+    saved.observations = scenario.observations;
+
+    const std::string path = "/tmp/test_windowed_ba_window.bin";
+    SaveWindowedBAFile(path, saved);
+    WindowedBAFile loaded = LoadWindowedBAFile(path);
+    std::remove(path.c_str());
+
+    Require(loaded.timestamps == saved.timestamps, "timestamps differ");
+    const WindowedBAResult expected = Solve(scenario);
+    const WindowedBAResult actual =
+        SolveWindowedInertialBA(loaded.keyFrames, loaded.points, loaded.observations, [] {
+            WindowedBAOptions options;
+            options.iterations = 20;
+            return options;
+        }());
+    RequireNear(actual.scale, expected.scale, 1e-9, "scale from the saved window");
+    RequireNear(actual.finalCost, expected.finalCost, 1e-6 * expected.finalCost, "cost from the saved window");
 }
 
 } // namespace
@@ -384,6 +415,7 @@ int main()
         {"scale sigma is calibrated", TestScaleSigmaIsCalibrated},
         {"constant velocity is uncertain", TestConstantVelocityIsUncertain},
         {"rejects unusable windows", TestRejectsUnusableWindows},
+        {"file round trip", TestFileRoundTrip},
     };
 
     int failures = 0;

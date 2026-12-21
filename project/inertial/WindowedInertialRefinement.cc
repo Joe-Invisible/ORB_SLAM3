@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "KeyFrame.h"
 #include "MapPoint.h"
 #include "Tracking.h"
+#include "WindowedBAFile.h"
 #include "WindowedInertialBA.h"
 
 using namespace std;
@@ -24,7 +26,6 @@ namespace ORB_SLAM3
 namespace
 {
 
-const int kIterations = 10;
 const size_t kMinKeyFrames = 10;
 const size_t kMinObservationsPerPoint = 2;
 
@@ -166,6 +167,28 @@ void WriteWindow(const Window& window)
     }
 }
 
+// Saves the window for project/apps/windowed_ba_offline.
+void ExportWindow(const Window& window, const string& directory)
+{
+    WindowedBAFile file;
+    for(KeyFrame* pKF : window.vpKFs)
+        file.timestamps.push_back(pKF->mTimeStamp);
+    file.keyFrames = window.keyFrames;
+    file.points = window.points;
+    file.observations = window.observations;
+
+    char name[64];
+    snprintf(name, sizeof(name), "/window_%08.3f.bin", file.timestamps.back());
+    try
+    {
+        SaveWindowedBAFile(directory + name, file);
+    }
+    catch(const exception& error)
+    {
+        cout << "[IMU WINDOW BA] export failed: " << error.what() << endl;
+    }
+}
+
 double AngleDegrees(const Eigen::Matrix3d& rotation)
 {
     return Eigen::AngleAxisd(rotation).angle() * 180.0 / M_PI;
@@ -193,9 +216,11 @@ void LocalMapping::WindowedInertialRefinement()
         return;
     AddKeyFrames(window);
     AddPoints(window);
+    if(!mpTracker->WindowedBAExportDirectory().empty())
+        ExportWindow(window, mpTracker->WindowedBAExportDirectory());
 
     const WindowedBAResult result =
-        SolveWindowedInertialBA(window.keyFrames, window.points, window.observations, kIterations);
+        SolveWindowedInertialBA(window.keyFrames, window.points, window.observations, WindowedBAOptions());
 
     const chrono::steady_clock::time_point t1 = chrono::steady_clock::now();
 

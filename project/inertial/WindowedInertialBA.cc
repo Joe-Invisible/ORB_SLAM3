@@ -1,5 +1,6 @@
 #include "WindowedInertialBA.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -21,7 +22,7 @@ namespace
 
 // 95 % chi-square thresholds, as in Optimizer::FullInertialBA.
 const double kHuberMono = std::sqrt(5.991);
-const double kHuberInertial = std::sqrt(16.92);
+const double kVisualChi2Threshold = 5.991;
 
 // Tolerance of the fixed gauge distance, relative to the distance.
 const double kGaugeRelativeSigma = 1e-4;
@@ -143,7 +144,7 @@ void AddVertices(const std::vector<WindowedBAKeyFrame>& keyFrames,
 }
 
 void AddInertialEdges(const std::vector<WindowedBAKeyFrame>& keyFrames,
-                      g2o::SparseOptimizer& optimizer, Graph& graph)
+                      double huberDelta, g2o::SparseOptimizer& optimizer, Graph& graph)
 {
     for (size_t i = 1; i < keyFrames.size(); ++i)
     {
@@ -158,7 +159,8 @@ void AddInertialEdges(const std::vector<WindowedBAKeyFrame>& keyFrames,
         inertial->setVertex(5, graph.velocities[i]);
         inertial->setVertex(6, graph.gravity);
         inertial->setVertex(7, graph.scale);
-        SetHuberKernel(inertial, kHuberInertial);
+        if (huberDelta > 0.0)
+            SetHuberKernel(inertial, huberDelta);
         optimizer.addEdge(inertial);
         graph.inertialEdges.push_back(inertial);
 
@@ -207,6 +209,57 @@ void AddGaugeEdge(const std::vector<WindowedBAKeyFrame>& keyFrames, int farthest
     edge->setInformation(Eigen::Matrix<double, 1, 1>::Constant(1.0 / (sigma * sigma)));
     optimizer.addEdge(edge);
     graph.gaugeEdge = edge;
+}
+
+// Moves outlier observations to a level that is not optimized.
+void RejectVisualOutliers(Graph& graph)
+{
+    for (EdgeMono* edge : graph.visualEdges)
+    {
+        edge->computeError();
+        if (edge->chi2() > kVisualChi2Threshold || !edge->isDepthPositive())
+            edge->setLevel(1);
+        edge->setRobustKernel(nullptr);
+    }
+}
+
+void SummarizeInertialErrors(const Graph& graph, WindowedBAResult& result)
+{
+    std::vector<double> chi2;
+    for (const EdgeInertialWindow* edge : graph.inertialEdges)
+    {
+        chi2.push_back(edge->chi2() / 9.0);
+        result.imuChi2PerComponent += chi2.back();
+
+        const Matrix9d covariance = edge->mpInt->C.block<9, 9>(0, 0).cast<double>();
+        for (int part = 0; part < 3; ++part)
+        {
+            const Eigen::Vector3d error = edge->error().segment<3>(3 * part);
+            const Eigen::Matrix3d marginal = covariance.block<3, 3>(3 * part, 3 * part);
+            result.imuChi2Parts(part) += error.dot(marginal.ldlt().solve(error)) / 3.0;
+        }
+    }
+
+    result.imuChi2PerComponent /= chi2.size();
+    result.imuChi2Parts /= static_cast<double>(chi2.size());
+    std::nth_element(chi2.begin(), chi2.begin() + chi2.size() / 2, chi2.end());
+    result.imuChi2Median = chi2[chi2.size() / 2];
+}
+
+void SummarizeVisualErrors(const Graph& graph, WindowedBAResult& result)
+{
+    size_t inliers = 0;
+    for (EdgeMono* edge : graph.visualEdges)
+    {
+        edge->computeError();
+        if (edge->chi2() > kVisualChi2Threshold)
+            continue;
+        ++inliers;
+        result.visualChi2PerComponent += edge->chi2() / 2.0;
+    }
+    if (inliers > 0)
+        result.visualChi2PerComponent /= inliers;
+    result.visualOutlierShare = 1.0 - static_cast<double>(inliers) / graph.visualEdges.size();
 }
 
 // Hessian of the whole problem at the current estimate. The marginal
@@ -300,6 +353,9 @@ private:
     {
         for (EdgeMono* edge : mGraph.visualEdges)
         {
+            if (edge->level() != 0)
+                continue;
+
             const Eigen::Matrix<double, 2, 9> jacobian = edge->GetJacobian();
             AddTerm({{edge->vertex(0), jacobian.leftCols<3>()}, {edge->vertex(1), jacobian.rightCols<6>()}},
                     RobustWeight(edge) * edge->information());
@@ -344,7 +400,7 @@ void EdgeInertialWindow::linearizeOplus()
 WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFrames,
                                          std::vector<Eigen::Vector3d>& points,
                                          const std::vector<WindowedBAObservation>& observations,
-                                         int iterations)
+                                         const WindowedBAOptions& options)
 {
     WindowedBAResult result;
     if (keyFrames.size() < 3 || points.empty() || observations.empty())
@@ -368,7 +424,7 @@ WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFra
 
     Graph graph;
     AddVertices(keyFrames, points, optimizer, graph);
-    AddInertialEdges(keyFrames, optimizer, graph);
+    AddInertialEdges(keyFrames, options.inertialHuber, optimizer, graph);
     AddVisualEdges(observations, optimizer, graph);
     AddGaugeEdge(keyFrames, farthest, optimizer, graph);
 
@@ -376,7 +432,13 @@ WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFra
     optimizer.computeActiveErrors();
     result.initialCost = optimizer.activeRobustChi2();
 
-    optimizer.optimize(iterations);
+    optimizer.optimize(options.iterations);
+    if (options.rejectVisualOutliers)
+    {
+        RejectVisualOutliers(graph);
+        optimizer.initializeOptimization();
+        optimizer.optimize(options.iterations);
+    }
     optimizer.computeActiveErrors();
     result.finalCost = optimizer.activeRobustChi2();
 
@@ -385,10 +447,8 @@ WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFra
     if (!std::isfinite(result.finalCost) || !std::isfinite(result.scale) || result.scale <= 0.0)
         return result;
 
-    double imuChi2 = 0.0;
-    for (const EdgeInertialWindow* edge : graph.inertialEdges)
-        imuChi2 += edge->chi2();
-    result.imuChi2PerComponent = imuChi2 / (9.0 * graph.inertialEdges.size());
+    SummarizeInertialErrors(graph, result);
+    SummarizeVisualErrors(graph, result);
     result.relativeScaleSigma = ScaleUncertainty(graph).RelativeSigma();
 
     for (size_t i = 0; i < keyFrames.size(); ++i)
