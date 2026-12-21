@@ -429,6 +429,64 @@ namespace ORB_SLAM3 {
         else{
             insertKFsWhenLost_ = true;
         }
+
+        // Project options (default: upstream behaviour). Before IMU
+        // initialization, also insert keyframes on the visual criteria,
+        // no closer together than PreInitMinKeyFrameInterval seconds.
+        preInitVisualKeyFrames_ = false;
+        readParameter<int>(fSettings,"IMU.PreInitVisualKeyFrames",found,false);
+        if(found){
+            preInitVisualKeyFrames_ = (bool) readParameter<int>(fSettings,"IMU.PreInitVisualKeyFrames",found,false);
+        }
+
+        preInitMinKeyFrameInterval_ = 0.1f;
+        readParameter<float>(fSettings,"IMU.PreInitMinKeyFrameInterval",found,false);
+        if(found){
+            preInitMinKeyFrameInterval_ = readParameter<float>(fSettings,"IMU.PreInitMinKeyFrameInterval",found,false);
+        }
+
+        // Project option (default 0 = off): just before the first IMU
+        // initialization, thin the keyframe chain to at least this spacing.
+        preInitThinInterval_ = 0.f;
+        readParameter<float>(fSettings,"IMU.PreInitThinInterval",found,false);
+        if(found){
+            preInitThinInterval_ = readParameter<float>(fSettings,"IMU.PreInitThinInterval",found,false);
+        }
+
+        // Project option (default 0 = off): minimum IMU excitation, in m/s^2,
+        // before the first IMU initialization is attempted.
+        preInitMinExcitation_ = 0.f;
+        readParameter<float>(fSettings,"IMU.PreInitMinExcitation",found,false);
+        if(found){
+            preInitMinExcitation_ = readParameter<float>(fSettings,"IMU.PreInitMinExcitation",found,false);
+        }
+
+        // Project option (default 0 = off, whole map): the first IMU
+        // initialization estimates gravity, scale and biases from the
+        // keyframes of the last this many seconds only.
+        preInitWindow_ = 0.f;
+        readParameter<float>(fSettings,"IMU.PreInitWindow",found,false);
+        if(found){
+            preInitWindow_ = readParameter<float>(fSettings,"IMU.PreInitWindow",found,false);
+        }
+
+        // Project option: acceptance check on the first IMU initialization
+        // (0 = off, 1 = log only, 2 = reject failing initializations).
+        initCheckMode_ = 0;
+        readParameter<int>(fSettings,"IMU.InitCheckMode",found,false);
+        if(found){
+            initCheckMode_ = readParameter<int>(fSettings,"IMU.InitCheckMode",found,false);
+        }
+        initMinRelativeScaleRise_ = 0.f;
+        readParameter<float>(fSettings,"IMU.InitMinRelativeScaleRise",found,false);
+        if(found){
+            initMinRelativeScaleRise_ = readParameter<float>(fSettings,"IMU.InitMinRelativeScaleRise",found,false);
+        }
+        initMinAcceleration_ = 0.f;
+        readParameter<float>(fSettings,"IMU.InitMinAcceleration",found,false);
+        if(found){
+            initMinAcceleration_ = readParameter<float>(fSettings,"IMU.InitMinAcceleration",found,false);
+        }
     }
 
     void Settings::readRGBD(cv::FileStorage& fSettings) {
@@ -621,6 +679,19 @@ namespace ORB_SLAM3 {
             output << "\t-Gyro walk: " << settings.gyroWalk_ << endl;
             output << "\t-Accelerometer walk: " << settings.accWalk_ << endl;
             output << "\t-IMU frequency: " << settings.imuFrequency_ << endl;
+            if(settings.preInitVisualKeyFrames_)
+                output << "\t-Pre-IMU-init visual keyframes: on, minimum interval "
+                       << settings.preInitMinKeyFrameInterval_ << " s" << endl;
+            if(settings.preInitThinInterval_ > 0.f)
+                output << "\t-Keyframe thinning before IMU init: " << settings.preInitThinInterval_ << " s" << endl;
+            if(settings.preInitMinExcitation_ > 0.f)
+                output << "\t-Minimum IMU excitation before IMU init: " << settings.preInitMinExcitation_ << " m/s^2" << endl;
+            if(settings.preInitWindow_ > 0.f)
+                output << "\t-IMU init window: last " << settings.preInitWindow_ << " s" << endl;
+            if(settings.initCheckMode_ > 0)
+                output << "\t-IMU init check: mode " << settings.initCheckMode_
+                       << ", min relative scale rise " << settings.initMinRelativeScaleRise_
+                       << ", min acceleration " << settings.initMinAcceleration_ << " m/s^2" << endl;
         }
 
         if(settings.sensor_ == System::RGBD || settings.sensor_ == System::IMU_RGBD){

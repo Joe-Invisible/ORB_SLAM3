@@ -43,6 +43,23 @@ namespace ORB_SLAM3
 
 class LoopClosing;
 
+// Project addition: how well the inertial-only optimization constrains the
+// scale. chi2 is the optimized cost; chi2Half and chi2Double are the costs
+// re-optimized with the scale fixed at half and twice the estimate.
+struct ScaleProfile
+{
+    double chi2 = 0.0;
+    double chi2Half = 0.0;
+    double chi2Double = 0.0;
+
+    // Smallest cost increase from halving or doubling the scale.
+    double Rise() const { return std::min(chi2Half, chi2Double) - chi2; }
+
+    // Rise relative to the optimized cost. Unlike Rise(), it does not depend
+    // on the overall scale of the IMU noise model.
+    double RelativeRise() const { return chi2 > 0.0 ? Rise() / chi2 : 0.0; }
+};
+
 class Optimizer
 {
 public:
@@ -94,7 +111,11 @@ public:
     static Eigen::MatrixXd Marginalize(const Eigen::MatrixXd &H, const int &start, const int &end);
 
     // Inertial pose-graph
-    void static InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &scale, Eigen::Vector3d &bg, Eigen::Vector3d &ba, bool bMono, Eigen::MatrixXd  &covInertial, bool bFixedVel=false, bool bGauss=false, float priorG = 1e2, float priorA = 1e6);
+    // Project addition: pvpWindow, when given, restricts the optimization to
+    // these keyframes (vertices) and the inertial edges between them.
+    void static InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &scale, Eigen::Vector3d &bg, Eigen::Vector3d &ba, bool bMono, Eigen::MatrixXd  &covInertial, bool bFixedVel=false, bool bGauss=false, float priorG = 1e2, float priorA = 1e6,
+                                     const std::vector<KeyFrame*>* pvpWindow = nullptr,
+                                     ScaleProfile* pScaleProfile = nullptr);
     void static InertialOptimization(Map *pMap, Eigen::Vector3d &bg, Eigen::Vector3d &ba, float priorG = 1e2, float priorA = 1e6);
     void static InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &scale);
 

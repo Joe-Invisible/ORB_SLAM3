@@ -91,6 +91,14 @@ namespace ORB_SLAM3 {
         float imuFrequency() {return imuFrequency_;}
         Sophus::SE3f Tbc() {return Tbc_;}
         bool insertKFsWhenLost() {return insertKFsWhenLost_;}
+        bool preInitVisualKeyFrames() {return preInitVisualKeyFrames_;}
+        float preInitMinKeyFrameInterval() {return preInitMinKeyFrameInterval_;}
+        float preInitThinInterval() {return preInitThinInterval_;}
+        float preInitMinExcitation() {return preInitMinExcitation_;}
+        float preInitWindow() {return preInitWindow_;}
+        int initCheckMode() {return initCheckMode_;}
+        float initMinRelativeScaleRise() {return initMinRelativeScaleRise_;}
+        float initMinAcceleration() {return initMinAcceleration_;}
 
         float depthMapFactor() {return depthMapFactor_;}
 
@@ -192,6 +200,14 @@ namespace ORB_SLAM3 {
         float imuFrequency_;
         Sophus::SE3f Tbc_;
         bool insertKFsWhenLost_;
+        bool preInitVisualKeyFrames_ = false;
+        float preInitMinKeyFrameInterval_ = 0.1f;
+        float preInitThinInterval_ = 0.f;
+        float preInitMinExcitation_ = 0.f;
+        float preInitWindow_ = 0.f;
+        int initCheckMode_ = 0;
+        float initMinRelativeScaleRise_ = 0.f;
+        float initMinAcceleration_ = 0.f;
 
         /*
          * RGBD stuff

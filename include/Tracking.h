@@ -136,6 +136,14 @@ public:
 
 public:
 
+    // Project option read by LocalMapping (see mfPreInitThinInterval).
+    float PreInitThinInterval() const { return mfPreInitThinInterval; }
+    float PreInitMinExcitation() const { return mfPreInitMinExcitation; }
+    float PreInitWindow() const { return mfPreInitWindow; }
+    int InitCheckMode() const { return mnInitCheckMode; }
+    float InitMinRelativeScaleRise() const { return mfInitMinRelativeScaleRise; }
+    float InitMinAcceleration() const { return mfInitMinAcceleration; }
+
     // Tracking states
     enum eTrackingState{
         SYSTEM_NOT_READY=-1,
@@ -355,6 +363,35 @@ protected:
     float mImuFreq;
     double mImuPer;
     bool mInsertKFsLost;
+
+    // Project option, off by default (upstream behaviour): before IMU
+    // initialization, also insert keyframes on the visual criteria, at
+    // least mfPreInitMinKeyFrameInterval seconds apart.
+    bool mbPreInitVisualKeyFrames = false;
+    float mfPreInitMinKeyFrameInterval = 0.1f;
+
+    // Project option, 0 (off) by default: LocalMapping thins the keyframe
+    // chain to at least this spacing just before the first IMU
+    // initialization (see LocalMapping::ThinKeyFramesForImuInit).
+    float mfPreInitThinInterval = 0.f;
+
+    // Project option, 0 (off) by default: LocalMapping postpones the first
+    // IMU initialization until the IMU excitation over the keyframe window
+    // reaches this value in m/s^2 (see LocalMapping::ImuExcitation).
+    float mfPreInitMinExcitation = 0.f;
+
+    // Project option, 0 (off, whole map) by default: the first IMU
+    // initialization uses only the keyframes of the last this many seconds
+    // (see LocalMapping::InitializeIMU).
+    float mfPreInitWindow = 0.f;
+
+    // Project option: acceptance check on the first IMU initialization
+    // (see LocalMapping::InitializeIMU). Mode 0 = off, 1 = log the
+    // measures only, 2 = reject an initialization whose scale is not
+    // observable. Thresholds of 0 disable the corresponding test.
+    int mnInitCheckMode = 0;
+    float mfInitMinRelativeScaleRise = 0.f;
+    float mfInitMinAcceleration = 0.f;
 
     //New KeyFrame rules (according to fps)
     int mMinFrames;

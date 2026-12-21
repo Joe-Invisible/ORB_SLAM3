@@ -190,6 +190,31 @@ protected:
     std::mutex mMutexAccept;
 
     void InitializeIMU(float priorG = 1e2, float priorA = 1e6, bool bFirst = false);
+
+    // Project option (IMU.PreInitThinInterval): removes keyframes from the
+    // temporally ordered chain vpKF so that kept keyframes are at least
+    // interval seconds apart. Returns false, removing nothing, if fewer than
+    // nMinKF keyframes or less than minTime seconds would remain.
+    bool ThinKeyFramesForImuInit(std::vector<KeyFrame*>& vpKF, float interval, int nMinKF, float minTime);
+
+    // Project option (IMU.PreInitMinExcitation): IMU excitation over the
+    // temporally ordered keyframes vpKF, in m/s^2. Each keyframe's
+    // preintegration gives the mean specific force since the previous
+    // keyframe (delta velocity / delta time, in the previous keyframe's body
+    // frame); the result is the standard deviation of these vectors, as in
+    // the VINS-Mono initialization check. It is near zero for constant
+    // velocity without rotation, where IMU initialization is degenerate.
+    float ImuExcitation(const std::vector<KeyFrame*>& vpKF);
+
+    // Project option (IMU.PreInitWindow): the keyframes of vpKF (temporally
+    // ordered) no older than `length` seconds before the newest one.
+    std::vector<KeyFrame*> RecentKeyFrames(const std::vector<KeyFrame*>& vpKF, float length);
+
+    // Project option (IMU.InitCheckMode): RMS of the true acceleration over
+    // the keyframes vpKF, in m/s^2, from each keyframe's preintegrated
+    // velocity change rotated into the world frame plus the estimated
+    // gravity Rwg * (0, 0, -g). It does not depend on the scale.
+    float GravityFreeAccelerationRms(const std::vector<KeyFrame*>& vpKF, const Eigen::Matrix3d& Rwg);
     void ScaleRefinement();
 
     bool bInitializing;

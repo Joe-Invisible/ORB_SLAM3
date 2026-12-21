@@ -1220,6 +1220,144 @@ bool LocalMapping::isFinished()
     return mbFinished;
 }
 
+float LocalMapping::GravityFreeAccelerationRms(const std::vector<KeyFrame*>& vpKF, const Eigen::Matrix3d& Rwg)
+{
+    const Eigen::Vector3f gravity = Rwg.cast<float>() * Eigen::Vector3f(0.f, 0.f, -IMU::GRAVITY_VALUE);
+    const std::set<KeyFrame*> sKF(vpKF.begin(), vpKF.end());
+
+    float sumSquares = 0.f;
+    int n = 0;
+    for(KeyFrame* pKF : vpKF)
+    {
+        if(!pKF->mPrevKF || !sKF.count(pKF->mPrevKF) || !pKF->mpImuPreintegrated)
+            continue;
+
+        IMU::Preintegrated* pPreint = pKF->mpImuPreintegrated;
+        if(pPreint->dT <= 0.f)
+            continue;
+
+        // v_j - v_i = R_wi * dV + g * dT, so the mean acceleration is:
+        const Eigen::Vector3f acceleration =
+            pKF->mPrevKF->GetImuRotation() * pPreint->GetUpdatedDeltaVelocity() / pPreint->dT + gravity;
+
+        sumSquares += acceleration.squaredNorm();
+        ++n;
+    }
+
+    return n > 0 ? std::sqrt(sumSquares / n) : 0.f;
+}
+
+std::vector<KeyFrame*> LocalMapping::RecentKeyFrames(const std::vector<KeyFrame*>& vpKF, float length)
+{
+    std::vector<KeyFrame*> recent;
+    if(vpKF.empty())
+        return recent;
+
+    const double newest = vpKF.back()->mTimeStamp;
+    for(KeyFrame* pKF : vpKF)
+        if(newest - pKF->mTimeStamp <= length)
+            recent.push_back(pKF);
+
+    return recent;
+}
+
+float LocalMapping::ImuExcitation(const std::vector<KeyFrame*>& vpKF)
+{
+    // The first keyframe's preintegration ends at the map's first keyframe
+    // and is skipped.
+    std::vector<Eigen::Vector3f> meanSpecificForces;
+    for(size_t i = 1; i < vpKF.size(); ++i)
+    {
+        IMU::Preintegrated* pPreint = vpKF[i]->mpImuPreintegrated;
+        if(!pPreint || pPreint->dT <= 0.f)
+            continue;
+
+        meanSpecificForces.push_back(pPreint->GetOriginalDeltaVelocity() / pPreint->dT);
+    }
+
+    const size_t n = meanSpecificForces.size();
+    if(n < 2)
+        return 0.f;
+
+    Eigen::Vector3f mean = Eigen::Vector3f::Zero();
+    for(const Eigen::Vector3f& a : meanSpecificForces)
+        mean += a;
+    mean /= static_cast<float>(n);
+
+    float sumSquares = 0.f;
+    for(const Eigen::Vector3f& a : meanSpecificForces)
+        sumSquares += (a - mean).squaredNorm();
+
+    return std::sqrt(sumSquares / static_cast<float>(n - 1));
+}
+
+bool LocalMapping::ThinKeyFramesForImuInit(std::vector<KeyFrame*>& vpKF, float interval,
+                                           int nMinKF, float minTime)
+{
+    const size_t N = vpKF.size();
+    if(N < 3)
+        return false;
+
+    // Keep the first keyframe, then every keyframe at least `interval` after
+    // the last kept one. The newest two are always kept: tracking may still
+    // reference them (KeyFrameCulling skips them for the same reason).
+    std::vector<bool> keep(N, false);
+    keep[0] = true;
+    double lastKept = vpKF[0]->mTimeStamp;
+    for(size_t i = 1; i < N; ++i)
+    {
+        const bool newest = i + 2 >= N;
+        if(newest || vpKF[i]->mTimeStamp - lastKept >= interval)
+        {
+            keep[i] = true;
+            lastKept = vpKF[i]->mTimeStamp;
+        }
+    }
+
+    std::vector<KeyFrame*> kept;
+    for(size_t i = 0; i < N; ++i)
+        if(keep[i])
+            kept.push_back(vpKF[i]);
+
+    const double span = kept.back()->mTimeStamp - kept.front()->mTimeStamp;
+    if(static_cast<int>(kept.size()) < nMinKF || span < minTime)
+        return false;
+
+    // Remove the others as KeyFrameCulling does for inertial maps: merge the
+    // IMU preintegration into the next keyframe and relink the chain.
+    int removed = 0;
+    int pointsLost = 0;
+    for(size_t i = 0; i < N; ++i)
+    {
+        KeyFrame* pKF = vpKF[i];
+        if(keep[i] || !pKF->mPrevKF || !pKF->mNextKF)
+            continue;
+
+        std::vector<MapPoint*> points;
+        for(MapPoint* pMP : pKF->GetMapPointMatches())
+            if(pMP && !pMP->isBad())
+                points.push_back(pMP);
+
+        pKF->mNextKF->mpImuPreintegrated->MergePrevious(pKF->mpImuPreintegrated);
+        pKF->mNextKF->mPrevKF = pKF->mPrevKF;
+        pKF->mPrevKF->mNextKF = pKF->mNextKF;
+        pKF->mNextKF = NULL;
+        pKF->mPrevKF = NULL;
+        pKF->SetBadFlag();
+        ++removed;
+
+        for(MapPoint* pMP : points)
+            if(pMP->isBad())
+                ++pointsLost;
+    }
+
+    cout << "[IMU THIN] before=" << N << " kept=" << kept.size() << " removed=" << removed
+         << " span=" << span << " points_lost=" << pointsLost << endl;
+
+    vpKF = kept;
+    return true;
+}
+
 void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
 {
     if (mbResetRequested)
@@ -1266,6 +1404,76 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     if(mpCurrentKeyFrame->mTimeStamp-mFirstTs<minTime)
         return;
 
+    const bool bFirstInit = !pMap->isImuInitialized();
+
+    // Project option: the first initialization estimates gravity, scale and
+    // biases from the most recent keyframes only (vpWindow), so monocular
+    // scale drift over a long visual-only map does not enter the
+    // single-scale fit. vpKF keeps the whole chain, which is scaled and
+    // refined by the full inertial BA as in upstream. Empty = whole map.
+    std::vector<KeyFrame*> vpWindow;
+    const float windowLength = mpTracker->PreInitWindow();
+    if(bFirstInit && windowLength > 0.f)
+    {
+        vpWindow = RecentKeyFrames(vpKF, windowLength);
+
+        const double windowSpan = vpWindow.back()->mTimeStamp - vpWindow.front()->mTimeStamp;
+        if(static_cast<int>(vpWindow.size()) < nMinKF || windowSpan < minTime)
+            return;
+    }
+    const bool bWindowed = !vpWindow.empty();
+    std::vector<KeyFrame*>& vpInitKF = bWindowed ? vpWindow : vpKF;
+
+    // Project option: postpone the first IMU initialization while the motion
+    // gives too little excitation to observe scale and gravity. The visual
+    // map keeps growing and the check is repeated at the next keyframe.
+    const float minExcitation = mpTracker->PreInitMinExcitation();
+    if(minExcitation > 0.f && bFirstInit)
+    {
+        const float excitation = ImuExcitation(vpInitKF);
+        const bool enough = excitation >= minExcitation;
+
+        cout << "[IMU EXCITATION] KFs=" << vpInitKF.size()
+             << " span=" << vpInitKF.back()->mTimeStamp - vpInitKF.front()->mTimeStamp
+             << " map_span=" << mpCurrentKeyFrame->mTimeStamp - mFirstTs
+             << " excitation=" << excitation
+             << " threshold=" << minExcitation
+             << (enough ? " -> initialize" : " -> wait") << endl;
+
+        if(!enough)
+            return;
+    }
+
+    // Project option: keyframes inserted on visual criteria before IMU
+    // initialization make the chain denser than the upstream 0.25 s timer.
+    // Restore that spacing before the first initialization (only inside
+    // the window, when one is used).
+    const float thinInterval = mpTracker->PreInitThinInterval();
+    if(thinInterval > 0.f && bFirstInit)
+    {
+        if(!ThinKeyFramesForImuInit(vpInitKF, thinInterval, nMinKF, minTime))
+            return;
+
+        if(bWindowed)
+        {
+            // Drop the keyframes the thinning removed from the whole chain.
+            vpKF.erase(std::remove_if(vpKF.begin(), vpKF.end(),
+                                      [](KeyFrame* pKF) { return pKF->isBad(); }),
+                       vpKF.end());
+        }
+        lpKF.assign(vpKF.begin(), vpKF.end());
+    }
+
+    if(bWindowed)
+    {
+        // The refinement timers (VIBA 1 at 5 s, VIBA 2 at 15 s) count from
+        // the start of the window used for this initialization.
+        mFirstTs = vpWindow.front()->mTimeStamp;
+        cout << "[IMU WINDOW] map_KFs=" << vpKF.size() << " window_KFs=" << vpWindow.size()
+             << " window_span=" << vpWindow.back()->mTimeStamp - vpWindow.front()->mTimeStamp
+             << " map_span=" << vpKF.back()->mTimeStamp - vpKF.front()->mTimeStamp << endl;
+    }
+
     bInitializing = true;
 
     while(CheckNewKeyFramesOfMap(pMap))
@@ -1273,6 +1481,8 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
         ProcessNewKeyFrame();
         vpKF.push_back(mpCurrentKeyFrame);
         lpKF.push_back(mpCurrentKeyFrame);
+        if(bWindowed)
+            vpWindow.push_back(mpCurrentKeyFrame);
     }
 
     const int N = vpKF.size();
@@ -1297,6 +1507,20 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
             (*itKF)->mPrevKF->SetVelocity(_vel);
         }
 
+        // Project option: with a window, the initial gravity direction comes
+        // from the window's keyframes only (velocities above stay set for
+        // the whole chain, as the full inertial BA uses them).
+        if(bWindowed)
+        {
+            dirG.setZero();
+            for(KeyFrame* pKF : vpWindow)
+            {
+                if(!pKF->mpImuPreintegrated || !pKF->mPrevKF)
+                    continue;
+                dirG -= pKF->mPrevKF->GetImuRotation() * pKF->mpImuPreintegrated->GetUpdatedDeltaVelocity();
+            }
+        }
+
         dirG = dirG/dirG.norm();
         Eigen::Vector3f gI(0.0f, 0.0f, -1.0f);
         Eigen::Vector3f v = gI.cross(dirG);
@@ -1317,16 +1541,48 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
 
     mScale=1.0;
 
-    mInitTime = mpTracker->mLastFrame.mTimeStamp-vpKF.front()->mTimeStamp;
+    mInitTime = mpTracker->mLastFrame.mTimeStamp-vpInitKF.front()->mTimeStamp;
 
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-    Optimizer::InertialOptimization(pMap, mRwg, mScale, mbg, mba, mbMonocular, infoInertial, false, false, priorG, priorA);
+    const int checkMode = bFirstInit ? mpTracker->InitCheckMode() : 0;
+    ScaleProfile scaleProfile;
+
+    // The optimization writes its biases into the keyframes and
+    // reintegrates them. Keep the previous biases so a rejected attempt can
+    // be undone (tracking copies the last keyframe's bias into new frames).
+    std::vector<IMU::Bias> previousBiases;
+    if(checkMode >= 2)
+    {
+        for(KeyFrame* pKF : vpKF)
+            previousBiases.push_back(pKF->GetImuBias());
+    }
+    Optimizer::InertialOptimization(pMap, mRwg, mScale, mbg, mba, mbMonocular, infoInertial, false, false, priorG, priorA,
+                                    bWindowed ? &vpWindow : nullptr,
+                                    checkMode > 0 ? &scaleProfile : nullptr);
+
+    if(bWindowed)
+    {
+        // Keyframes before the window were not in the optimization: give
+        // them the estimated biases, as InertialOptimization does for its own.
+        const IMU::Bias bias(mba(0), mba(1), mba(2), mbg(0), mbg(1), mbg(2));
+        const std::set<KeyFrame*> sWindow(vpWindow.begin(), vpWindow.end());
+        for(KeyFrame* pKF : vpKF)
+        {
+            if(sWindow.count(pKF) || pKF->isBad())
+                continue;
+
+            const bool bGyroChanged = (pKF->GetGyroBias() - mbg.cast<float>()).norm() > 0.01;
+            pKF->SetNewBias(bias);
+            if(bGyroChanged && pKF->mpImuPreintegrated)
+                pKF->mpImuPreintegrated->Reintegrate();
+        }
+    }
 
     std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
 
     cout << "[IMU OPT DBG]"
-         << " KFs=" << N
-         << " span=" << (vpKF.back()->mTimeStamp - vpKF.front()->mTimeStamp)
+         << " KFs=" << vpInitKF.size()
+         << " span=" << (vpInitKF.back()->mTimeStamp - vpInitKF.front()->mTimeStamp)
          << " initTime=" << mInitTime
          << " scale=" << mScale
          << " bg=[" << mbg.transpose() << "]"
@@ -1336,6 +1592,48 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
          << mRwg(1,0) << ',' << mRwg(1,1) << ',' << mRwg(1,2) << ';'
          << mRwg(2,0) << ',' << mRwg(2,1) << ',' << mRwg(2,2) << ']'
          << endl;
+
+    // Project option: accept the first initialization only if the window
+    // constrains the scale. A rejected attempt returns like the upstream
+    // "scale too small" case: the visual map is kept and the next keyframe
+    // tries again.
+    if(checkMode > 0)
+    {
+        const float acceleration = GravityFreeAccelerationRms(vpInitKF, mRwg);
+        const float minRise = mpTracker->InitMinRelativeScaleRise();
+        const float minAcceleration = mpTracker->InitMinAcceleration();
+
+        const bool riseOk = minRise <= 0.f || scaleProfile.RelativeRise() >= minRise;
+        const bool accelerationOk = minAcceleration <= 0.f || acceleration >= minAcceleration;
+        const bool reject = checkMode >= 2 && !(riseOk && accelerationOk);
+
+        cout << "[IMU INIT CHECK] KFs=" << vpInitKF.size()
+             << " scale=" << mScale
+             << " chi2=" << scaleProfile.chi2
+             << " chi2_half=" << scaleProfile.chi2Half
+             << " chi2_double=" << scaleProfile.chi2Double
+             << " rise=" << scaleProfile.Rise()
+             << " relative_rise=" << scaleProfile.RelativeRise()
+             << " acc_rms=" << acceleration
+             << (reject ? " -> reject" : " -> accept") << endl;
+
+        if(reject)
+        {
+            for(size_t i = 0; i < vpKF.size(); ++i)
+            {
+                KeyFrame* pKF = vpKF[i];
+                if(pKF->isBad())
+                    continue;
+
+                pKF->SetNewBias(previousBiases[i]);
+                if(pKF->mpImuPreintegrated)
+                    pKF->mpImuPreintegrated->Reintegrate();
+            }
+
+            bInitializing=false;
+            return;
+        }
+    }
 
     if (mScale<1e-1)
     {
@@ -1392,6 +1690,14 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     }
 
     std::chrono::steady_clock::time_point t5 = std::chrono::steady_clock::now();
+
+    // Project diagnostic: metric speed of the newest keyframe after the
+    // inertial-only estimate and after the full inertial BA (its result is
+    // applied below), to check the scale against ground truth.
+    cout << "[IMU INIT SPEED] KF=" << mpCurrentKeyFrame->mnId
+         << " t=" << mpCurrentKeyFrame->mTimeStamp
+         << " speed=" << mpCurrentKeyFrame->GetVelocity().norm()
+         << " speed_after_BA=" << (bFIBA ? mpCurrentKeyFrame->mVwbGBA.norm() : -1.f) << endl;
 
     Verbose::PrintMess("Global Bundle Adjustment finished\nUpdating map ...", Verbose::VERBOSITY_NORMAL);
 

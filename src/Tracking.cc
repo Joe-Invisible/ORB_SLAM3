@@ -614,6 +614,14 @@ void Tracking::newParameterLoader(Settings *settings) {
     //IMU parameters
     Sophus::SE3f Tbc = settings->Tbc();
     mInsertKFsLost = settings->insertKFsWhenLost();
+    mbPreInitVisualKeyFrames = settings->preInitVisualKeyFrames();
+    mfPreInitMinKeyFrameInterval = settings->preInitMinKeyFrameInterval();
+    mfPreInitThinInterval = settings->preInitThinInterval();
+    mfPreInitMinExcitation = settings->preInitMinExcitation();
+    mfPreInitWindow = settings->preInitWindow();
+    mnInitCheckMode = settings->initCheckMode();
+    mfInitMinRelativeScaleRise = settings->initMinRelativeScaleRise();
+    mfInitMinAcceleration = settings->initMinAcceleration();
     mImuFreq = settings->imuFrequency();
     mImuPer = 0.001; //1.0 / (double) mImuFreq;     //TODO: ESTO ESTA BIEN?
     float Ng = settings->noiseGyro();
@@ -1343,6 +1351,42 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
 
     if(!mInsertKFsLost)
         cout << "Do not insert keyframes when lost visual tracking " << endl;
+
+    // Project option (see Tracking.h).
+    node = fSettings["IMU.PreInitVisualKeyFrames"];
+    if(!node.empty() && node.isInt())
+        mbPreInitVisualKeyFrames = (bool) node.operator int();
+    node = fSettings["IMU.PreInitMinKeyFrameInterval"];
+    if(!node.empty() && node.isReal())
+        mfPreInitMinKeyFrameInterval = node.real();
+    if(mbPreInitVisualKeyFrames)
+        cout << "Pre-IMU-init visual keyframes: on, minimum interval " << mfPreInitMinKeyFrameInterval << " s" << endl;
+    node = fSettings["IMU.PreInitThinInterval"];
+    if(!node.empty() && node.isReal())
+        mfPreInitThinInterval = node.real();
+    if(mfPreInitThinInterval > 0.f)
+        cout << "Keyframe thinning before IMU init: " << mfPreInitThinInterval << " s" << endl;
+    node = fSettings["IMU.PreInitMinExcitation"];
+    if(!node.empty() && node.isReal())
+        mfPreInitMinExcitation = node.real();
+    if(mfPreInitMinExcitation > 0.f)
+        cout << "Minimum IMU excitation before IMU init: " << mfPreInitMinExcitation << " m/s^2" << endl;
+    node = fSettings["IMU.PreInitWindow"];
+    if(!node.empty() && node.isReal())
+        mfPreInitWindow = node.real();
+    if(mfPreInitWindow > 0.f)
+        cout << "IMU init window: last " << mfPreInitWindow << " s" << endl;
+    node = fSettings["IMU.InitCheckMode"];
+    if(!node.empty() && node.isInt())
+        mnInitCheckMode = node.operator int();
+    node = fSettings["IMU.InitMinRelativeScaleRise"];
+    if(!node.empty() && node.isReal())
+        mfInitMinRelativeScaleRise = node.real();
+    node = fSettings["IMU.InitMinAcceleration"];
+    if(!node.empty() && node.isReal())
+        mfInitMinAcceleration = node.real();
+    if(mnInitCheckMode > 0)
+        cout << "IMU init check: mode " << mnInitCheckMode << endl;
 
 
 
@@ -3545,6 +3589,13 @@ bool Tracking::NeedNewKeyFrame()
             return true;
         else if ((mSensor == System::IMU_STEREO || mSensor == System::IMU_RGBD) && (mCurrentFrame.mTimeStamp-mpLastKeyFrame->mTimeStamp)>=0.25)
             return true;
+        else if (mbPreInitVisualKeyFrames &&
+                 (mCurrentFrame.mTimeStamp-mpLastKeyFrame->mTimeStamp)>=mfPreInitMinKeyFrameInterval)
+        {
+            // Project option: continue to the visual criteria below (as in
+            // monocular SLAM), so a young map is refilled before tracked
+            // points run out, instead of waiting for the 0.25 s timer.
+        }
         else
             return false;
     }

@@ -3040,12 +3040,17 @@ Eigen::MatrixXd Optimizer::Marginalize(const Eigen::MatrixXd &H, const int &star
     return res;
 }
 
-void Optimizer::InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &scale, Eigen::Vector3d &bg, Eigen::Vector3d &ba, bool bMono, Eigen::MatrixXd  &covInertial, bool bFixedVel, bool bGauss, float priorG, float priorA)
+void Optimizer::InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &scale, Eigen::Vector3d &bg, Eigen::Vector3d &ba, bool bMono, Eigen::MatrixXd  &covInertial, bool bFixedVel, bool bGauss, float priorG, float priorA,
+                                     const std::vector<KeyFrame*>* pvpWindow,
+                                     ScaleProfile* pScaleProfile)
 {
     Verbose::PrintMess("inertial optimization", Verbose::VERBOSITY_NORMAL);
     int its = 200;
     long unsigned int maxKFid = pMap->GetMaxKFid();
-    const vector<KeyFrame*> vpKFs = pMap->GetAllKeyFrames();
+
+    // Project addition: optionally use a subset of the map's keyframes.
+    const vector<KeyFrame*> vpKFs = pvpWindow ? *pvpWindow : pMap->GetAllKeyFrames();
+    const set<KeyFrame*> sWindow(vpKFs.begin(), vpKFs.end());
 
     // Setup optimizer
     g2o::SparseOptimizer optimizer;
@@ -3140,6 +3145,12 @@ void Optimizer::InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &sc
         {
             if(pKFi->isBad() || pKFi->mPrevKF->mnId>maxKFid)
                 continue;
+
+            // Project addition: with a window, the oldest keyframe's link to
+            // its predecessor lies outside it.
+            if(pvpWindow && !sWindow.count(pKFi->mPrevKF))
+                continue;
+
             if(!pKFi->mpImuPreintegrated)
                 std::cout << "Not preintegrated measurement" << std::endl;
 
@@ -3184,6 +3195,34 @@ void Optimizer::InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &sc
     optimizer.optimize(its);
 
     scale = VS->estimate();
+
+    // Project addition: profile the cost along the scale. Re-optimize every
+    // other variable with the scale fixed at half and twice the estimate,
+    // then restore the optimum before the results are read below.
+    if(pScaleProfile)
+    {
+        optimizer.computeActiveErrors();
+        pScaleProfile->chi2 = optimizer.activeChi2();
+
+        g2o::SparseOptimizer::VertexContainer optimum = optimizer.activeVertices();
+        const double bestScale = VS->estimate();
+        const double factors[2] = {0.5, 2.0};
+        double* results[2] = {&pScaleProfile->chi2Half, &pScaleProfile->chi2Double};
+
+        for(int k = 0; k < 2; ++k)
+        {
+            optimizer.push(optimum);
+            VS->setEstimate(bestScale * factors[k]);
+            VS->setFixed(true);
+            optimizer.initializeOptimization();
+            optimizer.optimize(its);
+            optimizer.computeActiveErrors();
+            *results[k] = optimizer.activeChi2();
+            optimizer.pop(optimum);
+            VS->setFixed(false);
+        }
+        VS->setEstimate(bestScale);
+    }
 
     // Recover optimized data
     // Biases
