@@ -133,6 +133,16 @@ protected:
 
     bool CheckNewKeyFrames();
     void ProcessNewKeyFrame();
+
+    // Project fix: true if the oldest queued keyframe belongs to pMap.
+    // Tracking may start a new map while InitializeIMU runs; keyframes of
+    // the new map are then queued behind those of pMap and must not be
+    // processed as part of pMap's initialization.
+    bool CheckNewKeyFramesOfMap(Map* pMap);
+
+    // Project fix: true if pMap is the atlas's current map, which is the map
+    // tracking works on.
+    bool IsTrackingMap(Map* pMap);
     void CreateNewMapPoints();
 
     void MapPointCulling();

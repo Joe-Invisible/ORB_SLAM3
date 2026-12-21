@@ -334,6 +334,17 @@ bool LocalMapping::CheckNewKeyFrames()
     return(!mlNewKeyFrames.empty());
 }
 
+bool LocalMapping::CheckNewKeyFramesOfMap(Map* pMap)
+{
+    unique_lock<mutex> lock(mMutexNewKFs);
+    return !mlNewKeyFrames.empty() && mlNewKeyFrames.front()->GetMap() == pMap;
+}
+
+bool LocalMapping::IsTrackingMap(Map* pMap)
+{
+    return mpAtlas->GetCurrentMap() == pMap;
+}
+
 void LocalMapping::ProcessNewKeyFrame()
 {
     {
@@ -1214,6 +1225,12 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     if (mbResetRequested)
         return;
 
+    // Project fix: everything below works on the map of the keyframe that
+    // triggered the initialization. Tracking may create a new map while the
+    // optimizations run (upstream looked up mpAtlas->GetCurrentMap() at each
+    // step and then corrected the new map instead of the optimized one).
+    Map* pMap = mpCurrentKeyFrame->GetMap();
+
     float minTime;
     int nMinKF;
     if (mbMonocular)
@@ -1228,7 +1245,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     }
 
 
-    if(mpAtlas->KeyFramesInMap()<nMinKF)
+    if(pMap->KeyFramesInMap()<nMinKF)
         return;
 
     // Retrieve all keyframe in temporal order
@@ -1251,7 +1268,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
 
     bInitializing = true;
 
-    while(CheckNewKeyFrames())
+    while(CheckNewKeyFramesOfMap(pMap))
     {
         ProcessNewKeyFrame();
         vpKF.push_back(mpCurrentKeyFrame);
@@ -1262,7 +1279,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     IMU::Bias b(0,0,0,0,0,0);
 
     // Compute and KF velocities mRwg estimation
-    if (!mpCurrentKeyFrame->GetMap()->isImuInitialized())
+    if (!pMap->isImuInitialized())
     {
         Eigen::Matrix3f Rwg;
         Eigen::Vector3f dirG;
@@ -1303,7 +1320,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     mInitTime = mpTracker->mLastFrame.mTimeStamp-vpKF.front()->mTimeStamp;
 
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-    Optimizer::InertialOptimization(mpAtlas->GetCurrentMap(), mRwg, mScale, mbg, mba, mbMonocular, infoInertial, false, false, priorG, priorA);
+    Optimizer::InertialOptimization(pMap, mRwg, mScale, mbg, mba, mbMonocular, infoInertial, false, false, priorG, priorA);
 
     std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
 
@@ -1329,36 +1346,49 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
 
     // Before this line we are not changing the map
     {
-        unique_lock<mutex> lock(mpAtlas->GetCurrentMap()->mMutexMapUpdate);
+        unique_lock<mutex> lock(pMap->mMutexMapUpdate);
         if ((fabs(mScale - 1.f) > 0.00001) || !mbMonocular) {
             Sophus::SE3f Twg(mRwg.cast<float>().transpose(), Eigen::Vector3f::Zero());
-            mpAtlas->GetCurrentMap()->ApplyScaledRotation(Twg, mScale, true);
-            mpTracker->UpdateFrameIMU(mScale, vpKF[0]->GetImuBias(), mpCurrentKeyFrame);
+            pMap->ApplyScaledRotation(Twg, mScale, true);
+            if (IsTrackingMap(pMap))
+                mpTracker->UpdateFrameIMU(mScale, vpKF[0]->GetImuBias(), mpCurrentKeyFrame);
         }
 
         // Check if initialization OK
-        if (!mpAtlas->isImuInitialized())
+        if (!pMap->isImuInitialized())
             for (int i = 0; i < N; i++) {
                 KeyFrame *pKF2 = vpKF[i];
                 pKF2->bImu = true;
             }
     }
 
-    mpTracker->UpdateFrameIMU(1.0,vpKF[0]->GetImuBias(),mpCurrentKeyFrame);
-    if (!mpAtlas->isImuInitialized())
     {
-        mpAtlas->SetImuInitialized();
-        mpTracker->t0IMU = mpTracker->mCurrentFrame.mTimeStamp;
-        mpCurrentKeyFrame->bImu = true;
+        // Project fix: the tracker's frames, last keyframe and IMU start time
+        // are updated only while it still tracks pMap (checked under pMap's
+        // update mutex, which tracking holds when it starts a new map after
+        // losing track). Upstream did this outside the lock, unconditionally.
+        unique_lock<mutex> lock(pMap->mMutexMapUpdate);
+        const bool bTrackingMap = IsTrackingMap(pMap);
+
+        if (bTrackingMap)
+            mpTracker->UpdateFrameIMU(1.0,vpKF[0]->GetImuBias(),mpCurrentKeyFrame);
+
+        if (!pMap->isImuInitialized())
+        {
+            pMap->SetImuInitialized();
+            if (bTrackingMap)
+                mpTracker->t0IMU = mpTracker->mCurrentFrame.mTimeStamp;
+            mpCurrentKeyFrame->bImu = true;
+        }
     }
 
     std::chrono::steady_clock::time_point t4 = std::chrono::steady_clock::now();
     if (bFIBA)
     {
         if (priorA!=0.f)
-            Optimizer::FullInertialBA(mpAtlas->GetCurrentMap(), 100, false, mpCurrentKeyFrame->mnId, NULL, true, priorG, priorA);
+            Optimizer::FullInertialBA(pMap, 100, false, mpCurrentKeyFrame->mnId, NULL, true, priorG, priorA);
         else
-            Optimizer::FullInertialBA(mpAtlas->GetCurrentMap(), 100, false, mpCurrentKeyFrame->mnId, NULL, false);
+            Optimizer::FullInertialBA(pMap, 100, false, mpCurrentKeyFrame->mnId, NULL, false);
     }
 
     std::chrono::steady_clock::time_point t5 = std::chrono::steady_clock::now();
@@ -1366,12 +1396,12 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     Verbose::PrintMess("Global Bundle Adjustment finished\nUpdating map ...", Verbose::VERBOSITY_NORMAL);
 
     // Get Map Mutex
-    unique_lock<mutex> lock(mpAtlas->GetCurrentMap()->mMutexMapUpdate);
+    unique_lock<mutex> lock(pMap->mMutexMapUpdate);
 
     unsigned long GBAid = mpCurrentKeyFrame->mnId;
 
     // Process keyframes in the queue
-    while(CheckNewKeyFrames())
+    while(CheckNewKeyFramesOfMap(pMap))
     {
         ProcessNewKeyFrame();
         vpKF.push_back(mpCurrentKeyFrame);
@@ -1379,7 +1409,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     }
 
     // Correct keyframes starting at map first keyframe
-    list<KeyFrame*> lpKFtoCheck(mpAtlas->GetCurrentMap()->mvpKeyFrameOrigins.begin(),mpAtlas->GetCurrentMap()->mvpKeyFrameOrigins.end());
+    list<KeyFrame*> lpKFtoCheck(pMap->mvpKeyFrameOrigins.begin(),pMap->mvpKeyFrameOrigins.end());
 
     while(!lpKFtoCheck.empty())
     {
@@ -1428,7 +1458,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     }
 
     // Correct MapPoints
-    const vector<MapPoint*> vpMPs = mpAtlas->GetCurrentMap()->GetAllMapPoints();
+    const vector<MapPoint*> vpMPs = pMap->GetAllMapPoints();
 
     for(size_t i=0; i<vpMPs.size(); i++)
     {
@@ -1463,17 +1493,38 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     mnKFs=vpKF.size();
     mIdxInit++;
 
-    for(list<KeyFrame*>::iterator lit = mlNewKeyFrames.begin(), lend=mlNewKeyFrames.end(); lit!=lend; lit++)
     {
-        (*lit)->SetBadFlag();
-        delete *lit;
-    }
-    mlNewKeyFrames.clear();
+        // Project fix: discard only queued keyframes of pMap (upstream
+        // behaviour). Keyframes of a map that tracking started meanwhile stay
+        // queued: tracking references them, and the map needs them.
+        unique_lock<mutex> lockNewKFs(mMutexNewKFs);
+        list<KeyFrame*>::iterator lit = mlNewKeyFrames.begin();
+        while(lit != mlNewKeyFrames.end())
+        {
+            if((*lit)->GetMap() != pMap)
+            {
+                ++lit;
+                continue;
+            }
 
-    mpTracker->mState=Tracking::OK;
+            (*lit)->SetBadFlag();
+            delete *lit;
+            lit = mlNewKeyFrames.erase(lit);
+        }
+    }
+
+    // Project fix: upstream set the tracking state to OK unconditionally.
+    // If tracking has started a new map meanwhile, that overwrote the new
+    // map's NO_IMAGES_YET state, and the next frame ran the OK branch with a
+    // null reference keyframe (crash in TrackReferenceKeyFrame).
+    if (IsTrackingMap(pMap))
+        mpTracker->mState=Tracking::OK;
+    else
+        cout << "[IMU INIT] map " << pMap->GetId() << " is no longer the tracking map;"
+             << " tracking state left unchanged" << endl;
     bInitializing = false;
 
-    mpCurrentKeyFrame->GetMap()->IncreaseChangeIndex();
+    pMap->IncreaseChangeIndex();
 
     return;
 }
