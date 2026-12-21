@@ -1,0 +1,87 @@
+%YAML:1.0
+
+# KITTI odometry sequence 06, left colour camera (image_2), monocular.
+# Written by project/tools/prepare_kitti_odometry.py from the sequence's
+# calib.txt (P2) and image size. Rectified images: zero distortion.
+# ORB and viewer settings follow Examples/Monocular/KITTI04-12.yaml.
+
+File.version: "1.0"
+
+Camera.type: "PinHole"
+
+Camera1.fx: 707.091200
+Camera1.fy: 707.091200
+Camera1.cx: 601.887300
+Camera1.cy: 183.110400
+
+Camera1.k1: 0.0
+Camera1.k2: 0.0
+Camera1.p1: 0.0
+Camera1.p2: 0.0
+
+Camera.width: 1226
+Camera.height: 370
+
+Camera.fps: 10
+
+# The player reads PNGs with OpenCV, which returns BGR.
+Camera.RGB: 0
+
+ORBextractor.nFeatures: 2000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 20
+ORBextractor.minThFAST: 7
+
+Viewer.KeyFrameSize: 0.1
+Viewer.KeyFrameLineWidth: 1.0
+Viewer.GraphLineWidth: 1.0
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.15
+Viewer.CameraLineWidth: 2.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -10.0
+Viewer.ViewpointZ: -0.1
+Viewer.ViewpointF: 2000.0
+
+#--------------------------------------------------------------------------------------------
+# IMU (OXTS RT3003, KITTI raw extract stream), added by prepare_kitti_raw_imu.py
+#--------------------------------------------------------------------------------------------
+# Images placed 75.0 ms after their timestamps on the IMU clock
+# (applied to imu.csv; see the tool's docstring).
+# T_b_c1: camera (rectified image_2) -> body (OXTS: x forward, y left, z up).
+IMU.T_b_c1: !!opencv-matrix
+   rows: 4
+   cols: 4
+   dt: f
+   data: [-0.001088634, -0.008512072,  0.999963181,  1.137749896,
+          -0.999976401, -0.006777673, -0.001146344, -0.251691974,
+           0.006787179, -0.999940733, -0.008504492,  0.724744939,
+           0.000000000,  0.000000000,  0.000000000,  1.000000000]
+
+# White noise estimated from the stream (includes vehicle vibration);
+# random walks are fixed defaults.
+IMU.NoiseGyro: 1.437265e-04
+IMU.NoiseAcc: 4.075394e-03
+IMU.GyroWalk: 1.900000e-05
+IMU.AccWalk: 3.000000e-03
+IMU.Frequency: 100.0
+
+# Project option: before IMU initialization, also insert keyframes on the
+# visual criteria, at least 0.1 s apart (see src/Tracking.cc NeedNewKeyFrame).
+IMU.PreInitVisualKeyFrames: 1
+IMU.PreInitMinKeyFrameInterval: 0.1
+
+# Project option: thin the keyframe chain to at least 0.25 s spacing (the
+# upstream pre-init timer) just before the first IMU initialization
+# (see src/LocalMapping.cc ThinKeyFramesForImuInit).
+IMU.PreInitThinInterval: 0.25
+
+# Project option: postpone the first IMU initialization until the IMU
+# excitation over the keyframe window reaches this value in m/s^2
+# (see src/LocalMapping.cc ImuExcitation).
+IMU.PreInitMinExcitation: 0.5
+
+# Project option: the first IMU initialization uses only the keyframes of
+# the last this many seconds (see src/LocalMapping.cc InitializeIMU).
+IMU.PreInitWindow: 3.0

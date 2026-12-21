@@ -1,0 +1,15 @@
+# KITTI odometry 06 (left colour camera, image_2) with the OXTS IMU from
+# KITTI raw drive 2011_09_30_drive_0020 (extract stream, ~100 Hz).
+# Fetched with project/tools/fetch_kitti_raw_imu.py and prepared with
+# project/tools/prepare_kitti_raw_imu.py --image-delay 0.075; the dataset
+# starts at frame 12, where IMU coverage begins. Inertial poses are
+# converted to camera poses before evaluation. Sim(3) alignment keeps the
+# numbers comparable with the monocular runs; the fitted scale shows how
+# close to metric the inertial estimate is.
+#
+# Variant: settings_preinit_window_3.yaml (IMU.PreInitVisualKeyFrames 1,
+# minimum interval 0.1 s; IMU.PreInitThinInterval 0.25 s;
+# IMU.PreInitMinExcitation 0.5 m/s^2; IMU.PreInitWindow 3.0 s).
+#
+# name  dataset_dir  settings_yaml  sensor  alignment  t_max_diff_s
+06_window_3 /home/joe/slam/datasets/kitti_ready_imu/06 /home/joe/slam/datasets/kitti_ready_imu/06/settings_preinit_window_3.yaml mono-imu sim3 0.01
