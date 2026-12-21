@@ -101,6 +101,9 @@ namespace ORB_SLAM3 {
         float initMinAcceleration() {return initMinAcceleration_;}
         int lifetimeRefinement() {return lifetimeRefinement_;}
         float lifetimeRefinementInterval() {return lifetimeRefinementInterval_;}
+        int windowedBA() {return windowedBA_;}
+        int windowedBAKeyFrames() {return windowedBAKeyFrames_;}
+        float windowedBAInterval() {return windowedBAInterval_;}
 
         float depthMapFactor() {return depthMapFactor_;}
 
@@ -212,6 +215,9 @@ namespace ORB_SLAM3 {
         float initMinAcceleration_ = 0.f;
         int lifetimeRefinement_ = 0;
         float lifetimeRefinementInterval_ = 10.f;
+        int windowedBA_ = 0;
+        int windowedBAKeyFrames_ = 100;
+        float windowedBAInterval_ = 5.f;
 
         /*
          * RGBD stuff

@@ -154,6 +154,16 @@ public:
     int LifetimeRefinementMode() const { return mnLifetimeRefinement; }
     float LifetimeRefinementInterval() const { return mfLifetimeRefinementInterval; }
 
+    // Project option read by LocalMapping::WindowedInertialRefinement.
+    enum eWindowedBA{
+        WINDOWED_BA_OFF=0,
+        WINDOWED_BA_LOG=1,      // compute and log, leave the map unchanged
+        WINDOWED_BA_APPLY=2
+    };
+    int WindowedBAMode() const { return mnWindowedBA; }
+    int WindowedBAKeyFrames() const { return mnWindowedBAKeyFrames; }
+    float WindowedBAInterval() const { return mfWindowedBAInterval; }
+
     // Tracking states
     enum eTrackingState{
         SYSTEM_NOT_READY=-1,
@@ -407,6 +417,12 @@ protected:
     // (an eLifetimeRefinement value) and its period in seconds.
     int mnLifetimeRefinement = LIFETIME_REFINEMENT_OFF;
     float mfLifetimeRefinementInterval = 10.f;
+
+    // Project option: windowed visual-inertial BA (an eWindowedBA value),
+    // its window length in keyframes and its period in seconds.
+    int mnWindowedBA = WINDOWED_BA_OFF;
+    int mnWindowedBAKeyFrames = 100;
+    float mfWindowedBAInterval = 5.f;
 
     //New KeyFrame rules (according to fps)
     int mMinFrames;

@@ -501,6 +501,24 @@ namespace ORB_SLAM3 {
         if(found){
             lifetimeRefinementInterval_ = readParameter<float>(fSettings,"IMU.LifetimeRefinementInterval",found,false);
         }
+
+        // Project option (default 0 = off): windowed visual-inertial BA with
+        // free poses and explicit scale (see Tracking.h for the modes).
+        windowedBA_ = 0;
+        readParameter<int>(fSettings,"IMU.WindowedBA",found,false);
+        if(found){
+            windowedBA_ = readParameter<int>(fSettings,"IMU.WindowedBA",found,false);
+        }
+        windowedBAKeyFrames_ = 100;
+        readParameter<int>(fSettings,"IMU.WindowedBAKeyFrames",found,false);
+        if(found){
+            windowedBAKeyFrames_ = readParameter<int>(fSettings,"IMU.WindowedBAKeyFrames",found,false);
+        }
+        windowedBAInterval_ = 5.f;
+        readParameter<float>(fSettings,"IMU.WindowedBAInterval",found,false);
+        if(found){
+            windowedBAInterval_ = readParameter<float>(fSettings,"IMU.WindowedBAInterval",found,false);
+        }
     }
 
     void Settings::readRGBD(cv::FileStorage& fSettings) {
@@ -709,6 +727,10 @@ namespace ORB_SLAM3 {
             if(settings.lifetimeRefinement_ > 0)
                 output << "\t-Lifetime inertial refinement: mode " << settings.lifetimeRefinement_
                        << ", every " << settings.lifetimeRefinementInterval_ << " s" << endl;
+            if(settings.windowedBA_ > 0)
+                output << "\t-Windowed visual-inertial BA: mode " << settings.windowedBA_
+                       << ", " << settings.windowedBAKeyFrames_ << " keyframes, every "
+                       << settings.windowedBAInterval_ << " s" << endl;
         }
 
         if(settings.sensor_ == System::RGBD || settings.sensor_ == System::IMU_RGBD){

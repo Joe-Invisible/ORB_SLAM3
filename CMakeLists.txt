@@ -59,6 +59,8 @@ src/ORBmatcher.cc
 src/FrameDrawer.cc
 project/analysis/ReprojectionLogger.cc
 project/filtering/AsyncSemantics.cc
+project/inertial/WindowedInertialBA.cc
+project/inertial/WindowedInertialRefinement.cc
 src/Converter.cc
 src/MapPoint.cc
 src/KeyFrame.cc
@@ -612,6 +614,10 @@ set_target_properties(test_rgbd_feature_mask PROPERTIES RUNTIME_OUTPUT_DIRECTORY
 
 add_executable(test_reprojection_error EXCLUDE_FROM_ALL project/tests/test_reprojection_error.cc)
 set_target_properties(test_reprojection_error PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_windowed_inertial_ba EXCLUDE_FROM_ALL project/tests/test_windowed_inertial_ba.cc)
+target_link_libraries(test_windowed_inertial_ba ${PROJECT_NAME})
+set_target_properties(test_windowed_inertial_ba PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 add_executable(test_async_semantics EXCLUDE_FROM_ALL project/tests/test_async_semantics.cc)
 target_link_libraries(test_async_semantics ${PROJECT_NAME})

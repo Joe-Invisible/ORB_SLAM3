@@ -226,6 +226,22 @@ protected:
     // mTinit at which the next lifetime refinement is due.
     float mfNextLifetimeRefinement = 0.f;
 
+    // Project option (IMU.WindowedBA): visual-inertial BA over the newest
+    // keyframes with free poses and explicit scale, repeated for as long as
+    // the map lives. Starts one interval after the first inertial BA
+    // (VIBA 1). Defined in project/inertial/WindowedInertialRefinement.cc.
+    void WindowedInertialRefinement();
+
+    // mTinit at which the next windowed BA is due.
+    float mfNextWindowedBA = 0.f;
+
+    // True if a refinement of pMap must not be applied: a reset is pending,
+    // tracking has moved to another map, or a stop was requested. Loop
+    // closing requests a stop after computing its correction in the current
+    // map frame, so the map must not change before that is applied.
+    // Call with pMap's update mutex held.
+    bool RefinementInterrupted(Map* pMap);
+
     bool bInitializing;
 
     Eigen::MatrixXd infoInertial;

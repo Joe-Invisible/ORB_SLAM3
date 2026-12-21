@@ -250,6 +250,8 @@ void LocalMapping::Run()
                                 else
                                     InitializeIMU(1.f, 1e5, true);
 
+                                mfNextWindowedBA = mTinit + mpTracker->WindowedBAInterval();
+
                                 cout << "end VIBA 1" << endl;
                             }
                         }
@@ -263,6 +265,7 @@ void LocalMapping::Run()
                                     InitializeIMU(0.f, 0.f, true);
 
                                 mfNextLifetimeRefinement = mTinit + mpTracker->LifetimeRefinementInterval();
+                                mfNextWindowedBA = mTinit + mpTracker->WindowedBAInterval();
 
                                 cout << "end VIBA 2" << endl;
                             }
@@ -284,7 +287,10 @@ void LocalMapping::Run()
                 }
 
                 if (mbInertial && mbMonocular)
+                {
                     LifetimeRefinement();
+                    WindowedInertialRefinement();
+                }
             }
 
 #ifdef REGISTER_TIMES
@@ -1913,6 +1919,17 @@ void LocalMapping::ScaleRefinement()
     return;
 }
 
+bool LocalMapping::RefinementInterrupted(Map* pMap)
+{
+    {
+        unique_lock<mutex> lockReset(mMutexReset);
+        if(mbResetRequested || mbResetRequestedActiveMap)
+            return true;
+    }
+
+    return stopRequested() || !IsTrackingMap(pMap);
+}
+
 void LocalMapping::LifetimeRefinement()
 {
     const int mode = mpTracker->LifetimeRefinementMode();
@@ -1967,15 +1984,7 @@ void LocalMapping::LifetimeRefinement()
     // use the map nor insert keyframes until the correction is complete.
     unique_lock<mutex> lock(pMap->mMutexMapUpdate);
 
-    bool bResetPending;
-    {
-        unique_lock<mutex> lockReset(mMutexReset);
-        bResetPending = mbResetRequested || mbResetRequestedActiveMap;
-    }
-
-    // A stop request can come from loop closing, whose correction is computed
-    // for the current map frame: the map must not be rescaled before it.
-    const bool bInterrupted = bResetPending || stopRequested() || !IsTrackingMap(pMap);
+    const bool bInterrupted = RefinementInterrupted(pMap);
     const bool bValid = std::isfinite(scale) && scale >= 0.1;
     const bool bDiscard = bInterrupted || !bValid;
 
