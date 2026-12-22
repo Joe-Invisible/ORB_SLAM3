@@ -519,6 +519,70 @@ namespace ORB_SLAM3 {
         if(found){
             windowedBAInterval_ = readParameter<float>(fSettings,"IMU.WindowedBAInterval",found,false);
         }
+        // 1 = hold gravity at the map's direction instead of estimating it
+        // in every window (default 0).
+        windowedBAFixGravity_ = false;
+        readParameter<int>(fSettings,"IMU.WindowedBAFixGravity",found,false);
+        if(found){
+            windowedBAFixGravity_ = readParameter<int>(fSettings,"IMU.WindowedBAFixGravity",found,false) != 0;
+        }
+        // 1 = keep the map when tracking fails before the second inertial BA,
+        // undo its IMU initialization and relocalize (default 0 = upstream reset).
+        keepMapOnEarlyLoss_ = false;
+        readParameter<int>(fSettings,"IMU.KeepMapOnEarlyLoss",found,false);
+        if(found){
+            keepMapOnEarlyLoss_ = readParameter<int>(fSettings,"IMU.KeepMapOnEarlyLoss",found,false) != 0;
+        }
+        // 1 = accept the first IMU initialization only when the windowed
+        // visual-inertial BA over the last InitGateWindow seconds gives a
+        // relative scale standard deviation of at most InitMaxScaleSigma,
+        // trying every InitGateInterval seconds (default 0 = upstream).
+        initScaleGate_ = false;
+        readParameter<int>(fSettings,"IMU.InitScaleGate",found,false);
+        if(found){
+            initScaleGate_ = readParameter<int>(fSettings,"IMU.InitScaleGate",found,false) != 0;
+        }
+        readParameter<float>(fSettings,"IMU.InitMaxScaleSigma",found,false);
+        if(found){
+            initMaxScaleSigma_ = readParameter<float>(fSettings,"IMU.InitMaxScaleSigma",found,false);
+        }
+        readParameter<float>(fSettings,"IMU.InitGateWindow",found,false);
+        if(found){
+            initGateWindow_ = readParameter<float>(fSettings,"IMU.InitGateWindow",found,false);
+        }
+        readParameter<float>(fSettings,"IMU.InitGateInterval",found,false);
+        if(found){
+            initGateInterval_ = readParameter<float>(fSettings,"IMU.InitGateInterval",found,false);
+        }
+        // Also require the IMU terms to fit: mean squared normalized IMU
+        // error per component at most this (default 0 = no test).
+        readParameter<float>(fSettings,"IMU.InitMaxImuChi2",found,false);
+        if(found){
+            initMaxImuChi2_ = readParameter<float>(fSettings,"IMU.InitMaxImuChi2",found,false);
+        }
+        // Shortest window, in seconds, on which a gated attempt is made
+        // (default 0: the upstream minimum of 10 keyframes over 2 s).
+        readParameter<float>(fSettings,"IMU.InitGateMinSpan",found,false);
+        if(found){
+            initGateMinSpan_ = readParameter<float>(fSettings,"IMU.InitGateMinSpan",found,false);
+        }
+        // 1 = also start the gate's BA from scales 1, 4 and 16 (default 0).
+        readParameter<int>(fSettings,"IMU.InitGateMultiStart",found,false);
+        if(found){
+            initGateMultiStart_ = readParameter<int>(fSettings,"IMU.InitGateMultiStart",found,false) != 0;
+        }
+        // 1 = VIBA 1 and 2 re-estimate scale and gravity with the gate's BA,
+        // taken only if at least as certain as the accepted estimate (default 0).
+        readParameter<int>(fSettings,"IMU.InitGateRefine",found,false);
+        if(found){
+            initGateRefine_ = readParameter<int>(fSettings,"IMU.InitGateRefine",found,false) != 0;
+        }
+        // Tracking inliers needed by monocular-inertial tracking before IMU
+        // initialization (default 50 as upstream; pure monocular uses 30).
+        readParameter<int>(fSettings,"IMU.PreInitMinInliers",found,false);
+        if(found){
+            preInitMinInliers_ = readParameter<int>(fSettings,"IMU.PreInitMinInliers",found,false);
+        }
         // Existing directory in which every window is saved before it is
         // solved (default: none).
         readParameter<string>(fSettings,"IMU.WindowedBAExportDirectory",found,false);
@@ -736,7 +800,8 @@ namespace ORB_SLAM3 {
             if(settings.windowedBA_ > 0)
                 output << "\t-Windowed visual-inertial BA: mode " << settings.windowedBA_
                        << ", " << settings.windowedBAKeyFrames_ << " keyframes, every "
-                       << settings.windowedBAInterval_ << " s" << endl;
+                       << settings.windowedBAInterval_ << " s"
+                       << (settings.windowedBAFixGravity_ ? ", gravity fixed" : "") << endl;
         }
 
         if(settings.sensor_ == System::RGBD || settings.sensor_ == System::IMU_RGBD){

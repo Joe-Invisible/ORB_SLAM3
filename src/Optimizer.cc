@@ -3490,7 +3490,14 @@ void Optimizer::InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &sc
         {
             if(pKFi->isBad() || pKFi->mPrevKF->mnId>maxKFid)
                 continue;
-                
+
+            // Project change: no IMU term between keyframes that do not both
+            // carry IMU terms, as in FullInertialBA and LocalInertialBA. With
+            // IMU.InitScaleGate, keyframes older than the accepted window stay
+            // visual-only.
+            if(!pKFi->bImu || !pKFi->mPrevKF->bImu)
+                continue;
+
             g2o::HyperGraph::Vertex* VP1 = optimizer.vertex(pKFi->mPrevKF->mnId);
             g2o::HyperGraph::Vertex* VV1 = optimizer.vertex((maxKFid+1)+pKFi->mPrevKF->mnId);
             g2o::HyperGraph::Vertex* VP2 =  optimizer.vertex(pKFi->mnId);

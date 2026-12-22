@@ -104,6 +104,17 @@ namespace ORB_SLAM3 {
         int windowedBA() {return windowedBA_;}
         int windowedBAKeyFrames() {return windowedBAKeyFrames_;}
         float windowedBAInterval() {return windowedBAInterval_;}
+        bool windowedBAFixGravity() {return windowedBAFixGravity_;}
+        bool keepMapOnEarlyLoss() {return keepMapOnEarlyLoss_;}
+        bool initScaleGate() {return initScaleGate_;}
+        float initMaxScaleSigma() {return initMaxScaleSigma_;}
+        float initGateWindow() {return initGateWindow_;}
+        float initGateInterval() {return initGateInterval_;}
+        float initMaxImuChi2() {return initMaxImuChi2_;}
+        float initGateMinSpan() {return initGateMinSpan_;}
+        bool initGateMultiStart() {return initGateMultiStart_;}
+        bool initGateRefine() {return initGateRefine_;}
+        int preInitMinInliers() {return preInitMinInliers_;}
         std::string windowedBAExportDirectory() {return windowedBAExportDirectory_;}
 
         float depthMapFactor() {return depthMapFactor_;}
@@ -219,6 +230,17 @@ namespace ORB_SLAM3 {
         int windowedBA_ = 0;
         int windowedBAKeyFrames_ = 100;
         float windowedBAInterval_ = 5.f;
+        bool windowedBAFixGravity_ = false;
+        bool keepMapOnEarlyLoss_ = false;
+        bool initScaleGate_ = false;
+        float initMaxScaleSigma_ = 0.1f;
+        float initGateWindow_ = 10.f;
+        float initGateInterval_ = 1.f;
+        float initMaxImuChi2_ = 0.f;
+        float initGateMinSpan_ = 0.f;
+        bool initGateMultiStart_ = false;
+        bool initGateRefine_ = false;
+        int preInitMinInliers_ = 50;
         std::string windowedBAExportDirectory_;
 
         /*

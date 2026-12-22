@@ -89,6 +89,14 @@ void Map::SetImuInitialized()
     mbImuInitialized = true;
 }
 
+void Map::ResetImuInitialization()
+{
+    unique_lock<mutex> lock(mMutexMap);
+    mbImuInitialized = false;
+    mbIMU_BA1 = false;
+    mbIMU_BA2 = false;
+}
+
 bool Map::isImuInitialized()
 {
     unique_lock<mutex> lock(mMutexMap);

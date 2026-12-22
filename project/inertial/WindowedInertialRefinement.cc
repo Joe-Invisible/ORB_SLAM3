@@ -17,6 +17,7 @@
 #include "MapPoint.h"
 #include "Tracking.h"
 #include "WindowedBAFile.h"
+#include "WindowedBAWindow.h"
 #include "WindowedInertialBA.h"
 
 using namespace std;
@@ -27,21 +28,12 @@ namespace
 {
 
 const size_t kMinKeyFrames = 10;
-const size_t kMinObservationsPerPoint = 2;
 
 // A correction outside this range is treated as a failed estimate.
 const double kMinScale = 0.1;
 const double kMaxScale = 10.0;
 
-struct Window
-{
-    vector<KeyFrame*> vpKFs; // temporally ordered
-    vector<MapPoint*> vpMPs;
-
-    vector<WindowedBAKeyFrame> keyFrames;
-    vector<Eigen::Vector3d> points;
-    vector<WindowedBAObservation> observations;
-};
+using Window = WindowedBAWindow;
 
 // The newest keyframes connected by IMU measurements, oldest first.
 vector<KeyFrame*> NewestKeyFrames(KeyFrame* pNewestKF, size_t maxKeyFrames)
@@ -65,65 +57,6 @@ vector<KeyFrame*> NewestKeyFrames(KeyFrame* pNewestKF, size_t maxKeyFrames)
     return vpKFs;
 }
 
-void AddKeyFrames(Window& window)
-{
-    for(size_t i = 0; i < window.vpKFs.size(); ++i)
-    {
-        KeyFrame* pKF = window.vpKFs[i];
-
-        WindowedBAKeyFrame keyFrame;
-        keyFrame.pose = ImuCamPose(pKF);
-        keyFrame.velocity = pKF->GetVelocity().cast<double>();
-        keyFrame.gyroBias = pKF->GetGyroBias().cast<double>();
-        keyFrame.accBias = pKF->GetAccBias().cast<double>();
-        if(i > 0)
-            keyFrame.fromPrevious = pKF->mpImuPreintegrated;
-        window.keyFrames.push_back(keyFrame);
-    }
-}
-
-// Adds the points seen by at least two keyframes of the window. Observations
-// from older keyframes are left out: their poses are not part of the window,
-// and holding them fixed would tie the window to the shape of the old map.
-void AddPoints(Window& window)
-{
-    map<MapPoint*, vector<WindowedBAObservation>> observationsOfPoint;
-    for(size_t i = 0; i < window.vpKFs.size(); ++i)
-    {
-        KeyFrame* pKF = window.vpKFs[i];
-        const vector<MapPoint*> vpMatches = pKF->GetMapPointMatches();
-        for(size_t j = 0; j < vpMatches.size(); ++j)
-        {
-            MapPoint* pMP = vpMatches[j];
-            if(!pMP || pMP->isBad())
-                continue;
-
-            const cv::KeyPoint& keyPoint = pKF->mvKeysUn[j];
-            WindowedBAObservation observation;
-            observation.keyFrame = static_cast<int>(i);
-            observation.pixel = Eigen::Vector2d(keyPoint.pt.x, keyPoint.pt.y);
-            observation.inverseSigma2 = pKF->mvInvLevelSigma2[keyPoint.octave];
-            observationsOfPoint[pMP].push_back(observation);
-        }
-    }
-
-    for(auto& entry : observationsOfPoint)
-    {
-        if(entry.second.size() < kMinObservationsPerPoint)
-            continue;
-
-        const int pointIndex = static_cast<int>(window.points.size());
-        window.vpMPs.push_back(entry.first);
-        window.points.push_back(entry.first->GetWorldPos().cast<double>());
-        for(WindowedBAObservation& observation : entry.second)
-        {
-            observation.point = pointIndex;
-            window.observations.push_back(observation);
-        }
-    }
-}
-
-// Writes the optimized window into the map, still in the visual frame.
 void WriteWindow(const Window& window)
 {
     map<KeyFrame*, Sophus::SE3f> previousTcw;
@@ -214,13 +147,15 @@ void LocalMapping::WindowedInertialRefinement()
     window.vpKFs = NewestKeyFrames(mpCurrentKeyFrame, mpTracker->WindowedBAKeyFrames());
     if(window.vpKFs.size() < kMinKeyFrames)
         return;
-    AddKeyFrames(window);
-    AddPoints(window);
+    AddWindowKeyFrames(window);
+    AddWindowPoints(window);
     if(!mpTracker->WindowedBAExportDirectory().empty())
         ExportWindow(window, mpTracker->WindowedBAExportDirectory());
 
+    WindowedBAOptions options;
+    options.fixGravity = mpTracker->WindowedBAFixGravity();
     const WindowedBAResult result =
-        SolveWindowedInertialBA(window.keyFrames, window.points, window.observations, WindowedBAOptions());
+        SolveWindowedInertialBA(window.keyFrames, window.points, window.observations, options);
 
     const chrono::steady_clock::time_point t1 = chrono::steady_clock::now();
 

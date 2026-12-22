@@ -77,6 +77,16 @@ struct WindowedBAOptions
     // Optimize, drop the observations beyond the 95 % chi-square threshold,
     // and optimize again without a robust kernel on the visual terms.
     bool rejectVisualOutliers = false;
+
+    // Standard deviation (m/s^2) of a zero-mean prior on the accelerometer
+    // bias of the first keyframe; the random walk carries it to the others.
+    // Without excitation, the bias is hard to tell from gravity and scale.
+    // 0 = no prior.
+    double accBiasSigma = 0.0;
+
+    // Hold gravity at the map's direction, (0, 0, -g) in the visual frame,
+    // instead of estimating it. Rwg is then the identity.
+    bool fixGravity = false;
 };
 
 struct WindowedBAResult

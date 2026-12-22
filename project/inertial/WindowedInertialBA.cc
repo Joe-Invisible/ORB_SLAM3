@@ -60,6 +60,24 @@ private:
     Eigen::Vector3d mOrigin;
 };
 
+// Zero-mean prior on an accelerometer bias. Upstream's EdgePriorAcc has the
+// wrong sign in its Jacobian, which would push the bias away from the prior.
+class EdgeAccBiasPrior : public g2o::BaseUnaryEdge<3, Eigen::Vector3d, VertexAccBias>
+{
+public:
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    bool read(std::istream&) override { return false; }
+    bool write(std::ostream&) const override { return false; }
+
+    void computeError() override
+    {
+        _error = static_cast<const VertexAccBias*>(_vertices[0])->estimate();
+    }
+
+    void linearizeOplus() override { _jacobianOplusXi.setIdentity(); }
+};
+
 struct Graph
 {
     std::vector<VertexPose*> poses;
@@ -75,6 +93,7 @@ struct Graph
     std::vector<EdgeGyroRW*> gyroWalkEdges;
     std::vector<EdgeAccRW*> accWalkEdges;
     EdgeGaugeDistance* gaugeEdge = nullptr;
+    EdgeAccBiasPrior* accBiasPrior = nullptr; // optional
 };
 
 template <typename Edge>
@@ -113,7 +132,7 @@ int FarthestKeyFrame(const std::vector<WindowedBAKeyFrame>& keyFrames)
 }
 
 void AddVertices(const std::vector<WindowedBAKeyFrame>& keyFrames,
-                 const std::vector<Eigen::Vector3d>& points,
+                 const std::vector<Eigen::Vector3d>& points, bool fixGravity,
                  g2o::SparseOptimizer& optimizer, Graph& graph)
 {
     int id = 0;
@@ -134,6 +153,7 @@ void AddVertices(const std::vector<WindowedBAKeyFrame>& keyFrames,
     graph.poses.front()->setFixed(true);
 
     graph.gravity = add(new VertexGDir(), GDirection(Eigen::Matrix3d::Identity()));
+    graph.gravity->setFixed(fixGravity);
     graph.scale = add(new VertexScale(), 1.0);
 
     for (const Eigen::Vector3d& point : points)
@@ -209,6 +229,15 @@ void AddGaugeEdge(const std::vector<WindowedBAKeyFrame>& keyFrames, int farthest
     edge->setInformation(Eigen::Matrix<double, 1, 1>::Constant(1.0 / (sigma * sigma)));
     optimizer.addEdge(edge);
     graph.gaugeEdge = edge;
+}
+
+void AddAccBiasPrior(double sigma, g2o::SparseOptimizer& optimizer, Graph& graph)
+{
+    EdgeAccBiasPrior* edge = new EdgeAccBiasPrior();
+    edge->setVertex(0, graph.accBiases.front());
+    edge->setInformation(Eigen::Matrix3d::Identity() / (sigma * sigma));
+    optimizer.addEdge(edge);
+    graph.accBiasPrior = edge;
 }
 
 // Moves outlier observations to a level that is not optimized.
@@ -376,6 +405,9 @@ private:
         for (const EdgeAccRW* edge : mGraph.accWalkEdges)
             AddTerm({{edge->vertex(0), -identity}, {edge->vertex(1), identity}}, edge->information());
 
+        if (mGraph.accBiasPrior)
+            AddTerm({{mGraph.accBiasPrior->vertex(0), identity}}, mGraph.accBiasPrior->information());
+
         mGraph.gaugeEdge->linearizeOplus();
         AddTerm({{mGraph.gaugeEdge->vertex(0), mGraph.gaugeEdge->jacobian()}}, mGraph.gaugeEdge->information());
     }
@@ -423,10 +455,12 @@ WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFra
     optimizer.setVerbose(false);
 
     Graph graph;
-    AddVertices(keyFrames, points, optimizer, graph);
+    AddVertices(keyFrames, points, options.fixGravity, optimizer, graph);
     AddInertialEdges(keyFrames, options.inertialHuber, optimizer, graph);
     AddVisualEdges(observations, optimizer, graph);
     AddGaugeEdge(keyFrames, farthest, optimizer, graph);
+    if (options.accBiasSigma > 0.0)
+        AddAccBiasPrior(options.accBiasSigma, optimizer, graph);
 
     optimizer.initializeOptimization();
     optimizer.computeActiveErrors();

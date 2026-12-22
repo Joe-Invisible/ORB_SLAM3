@@ -58,6 +58,12 @@ public:
     void RequestStop();
     void RequestReset();
     void RequestResetActiveMap(Map* pMap);
+
+    // Project option (IMU.KeepMapOnEarlyLoss): undoes the IMU initialization
+    // of pMap in the Local Mapping thread and waits until that is done.
+    // Called by Tracking without the map update mutex held. Defined in
+    // project/inertial/EarlyLossRecovery.cc.
+    void RequestImuRollback(Map* pMap);
     bool Stop();
     void Release();
     bool isStopped();
@@ -234,6 +240,34 @@ protected:
 
     // mTinit at which the next windowed BA is due.
     float mfNextWindowedBA = 0.f;
+
+    // Project option (IMU.InitScaleGate): the windowed visual-inertial BA on
+    // the window of the first IMU initialization, starting from the
+    // inertial-only estimate in mScale, mRwg. Returns true if its scale is
+    // observed well enough; mScale, mRwg, mbg, mba, the biases of vpKF and
+    // the velocities of vpWindow then hold its estimate. Otherwise nothing
+    // is changed. priorA is the information of the zero-mean accelerometer
+    // bias prior, as in InitializeIMU (0 = none). Defined in
+    // project/inertial/ImuInitScaleGate.cc.
+    //
+    // multiStart: also start from scales 1, 4 and 16 (the first
+    // initialization only; afterwards the map is metric). maxSigma: the
+    // largest relative scale sigma accepted. An accepted sigma is stored in
+    // mdAcceptedScaleSigma.
+    bool ScaleGateAccepts(const std::vector<KeyFrame*>& vpWindow, const std::vector<KeyFrame*>& vpKF,
+                          float priorA, bool multiStart, double maxSigma);
+
+    // Relative scale sigma of the last accepted gate estimate.
+    double mdAcceptedScaleSigma = 0.0;
+
+    // Map and keyframe time at which the next gated attempt is due.
+    Map* mpScaleGateMap = nullptr;
+    double mdNextScaleGate = 0.0;
+
+    // Executes a rollback requested by RequestImuRollback, between keyframes.
+    void RollBackImuIfRequested();
+    bool mbImuRollbackRequested = false;
+    Map* mpMapToRollBack = nullptr;
 
     // True if a refinement of pMap must not be applied: a reset is pending,
     // tracking has moved to another map, or a stop was requested. Loop

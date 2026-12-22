@@ -115,6 +115,10 @@ public:
     void SetImuInitialized();
     bool isImuInitialized();
 
+    // Project option (IMU.KeepMapOnEarlyLoss): clears the IMU initialization
+    // and both inertial BA flags, so the initialization runs again.
+    void ResetImuInitialization();
+
     void ApplyScaledRotation(const Sophus::SE3f &T, const float s, const bool bScaledVel=false);
 
     void SetInertialSensor();

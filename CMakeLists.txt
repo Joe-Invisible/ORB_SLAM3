@@ -62,6 +62,9 @@ project/filtering/AsyncSemantics.cc
 project/inertial/WindowedInertialBA.cc
 project/inertial/WindowedBAFile.cc
 project/inertial/WindowedInertialRefinement.cc
+project/inertial/EarlyLossRecovery.cc
+project/inertial/WindowedBAWindow.cc
+project/inertial/ImuInitScaleGate.cc
 src/Converter.cc
 src/MapPoint.cc
 src/KeyFrame.cc

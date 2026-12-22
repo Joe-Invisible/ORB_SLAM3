@@ -627,6 +627,20 @@ void Tracking::newParameterLoader(Settings *settings) {
     mnWindowedBA = settings->windowedBA();
     mnWindowedBAKeyFrames = settings->windowedBAKeyFrames();
     mfWindowedBAInterval = settings->windowedBAInterval();
+    mbWindowedBAFixGravity = settings->windowedBAFixGravity();
+    mbKeepMapOnEarlyLoss = settings->keepMapOnEarlyLoss();
+    if(mbKeepMapOnEarlyLoss)
+        cout << "Keep map on early tracking loss: on" << endl;
+    mbInitScaleGate = settings->initScaleGate();
+    mfInitMaxScaleSigma = settings->initMaxScaleSigma();
+    mfInitGateWindow = settings->initGateWindow();
+    mfInitGateInterval = settings->initGateInterval();
+    mfInitMaxImuChi2 = settings->initMaxImuChi2();
+    mfInitGateMinSpan = settings->initGateMinSpan();
+    mbInitGateMultiStart = settings->initGateMultiStart();
+    mbInitGateRefine = settings->initGateRefine();
+    mnPreInitMinInliers = settings->preInitMinInliers();
+    PrintInitScaleGate();
     msWindowedBAExportDirectory = settings->windowedBAExportDirectory();
     mImuFreq = settings->imuFrequency();
     mImuPer = 0.001; //1.0 / (double) mImuFreq;     //TODO: ESTO ESTA BIEN?
@@ -1411,12 +1425,49 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
     node = fSettings["IMU.WindowedBAInterval"];
     if(!node.empty() && node.isReal())
         mfWindowedBAInterval = node.real();
+    node = fSettings["IMU.KeepMapOnEarlyLoss"];
+    if(!node.empty() && node.isInt())
+        mbKeepMapOnEarlyLoss = node.operator int() != 0;
+    if(mbKeepMapOnEarlyLoss)
+        cout << "Keep map on early tracking loss: on" << endl;
+    node = fSettings["IMU.InitScaleGate"];
+    if(!node.empty() && node.isInt())
+        mbInitScaleGate = node.operator int() != 0;
+    node = fSettings["IMU.InitMaxScaleSigma"];
+    if(!node.empty() && node.isReal())
+        mfInitMaxScaleSigma = node.real();
+    node = fSettings["IMU.InitGateWindow"];
+    if(!node.empty() && node.isReal())
+        mfInitGateWindow = node.real();
+    node = fSettings["IMU.InitGateInterval"];
+    if(!node.empty() && node.isReal())
+        mfInitGateInterval = node.real();
+    node = fSettings["IMU.InitMaxImuChi2"];
+    if(!node.empty() && node.isReal())
+        mfInitMaxImuChi2 = node.real();
+    node = fSettings["IMU.InitGateMinSpan"];
+    if(!node.empty() && node.isReal())
+        mfInitGateMinSpan = node.real();
+    node = fSettings["IMU.InitGateMultiStart"];
+    if(!node.empty() && node.isInt())
+        mbInitGateMultiStart = node.operator int() != 0;
+    node = fSettings["IMU.InitGateRefine"];
+    if(!node.empty() && node.isInt())
+        mbInitGateRefine = node.operator int() != 0;
+    node = fSettings["IMU.PreInitMinInliers"];
+    if(!node.empty() && node.isInt())
+        mnPreInitMinInliers = node.operator int();
+    PrintInitScaleGate();
+    node = fSettings["IMU.WindowedBAFixGravity"];
+    if(!node.empty() && node.isInt())
+        mbWindowedBAFixGravity = node.operator int() != 0;
     node = fSettings["IMU.WindowedBAExportDirectory"];
     if(!node.empty() && node.isString())
         msWindowedBAExportDirectory = node.string();
     if(mnWindowedBA > 0)
         cout << "Windowed visual-inertial BA: mode " << mnWindowedBA << ", " << mnWindowedBAKeyFrames
-             << " keyframes, every " << mfWindowedBAInterval << " s" << endl;
+             << " keyframes, every " << mfWindowedBAInterval << " s"
+             << (mbWindowedBAFixGravity ? ", gravity fixed" : "") << endl;
 
 
 
@@ -1715,6 +1766,24 @@ Sophus::SE3f Tracking::GrabImageMonocular(const cv::Mat& im, const double& times
     return mCurrentFrame.GetPose();
 }
 
+
+void Tracking::PrintInitScaleGate() const
+{
+    if(mnPreInitMinInliers != 50)
+        cout << "Tracking inliers needed before IMU init: " << mnPreInitMinInliers << " (upstream 50)" << endl;
+
+    if(!mbInitScaleGate)
+        return;
+
+    cout << "IMU init scale gate: window " << mfInitGateWindow << " s, every "
+         << mfInitGateInterval << " s, max relative scale sigma " << mfInitMaxScaleSigma
+         << (mfInitMaxScaleSigma > 0.f ? "" : " (never accept)")
+         << ", max IMU chi2 per component " << mfInitMaxImuChi2
+         << (mfInitMaxImuChi2 > 0.f ? "" : " (no test)")
+         << ", min window " << mfInitGateMinSpan << " s"
+         << ", multi-start " << (mbInitGateMultiStart ? "on" : "off")
+         << ", refine VIBA 1/2 " << (mbInitGateRefine ? "on" : "off") << endl;
+}
 
 void Tracking::GrabImuData(const IMU::Point &imuMeasurement)
 {
@@ -2264,6 +2333,14 @@ void Tracking::Track()
         cout << "ERROR: There is not an active map in the atlas" << endl;
     }
 
+    // Project option (IMU.KeepMapOnEarlyLoss): undo the IMU initialization
+    // decided on the previous frame, before the map update mutex is taken.
+    if(mbImuRollbackPending)
+    {
+        mbImuRollbackPending = false;
+        RollBackImuInitialization(pCurrentMap);
+    }
+
     if(mState!=NO_IMAGES_YET)
     {
         if(mLastFrame.mTimeStamp>mCurrentFrame.mTimeStamp)
@@ -2439,6 +2516,16 @@ void Tracking::Track()
                     {
                         if(pCurrentMap->isImuInitialized())
                             PredictStateIMU();
+                        else if(mbKeepMapOnEarlyLoss)
+                        {
+                            // Project option: without an initialized IMU
+                            // there is no prediction, so relocalize visually
+                            // as the visual-only branch below does.
+                            bOK = Relocalization();
+                            if(bOK)
+                                cout << "[EARLY LOSS] relocalized at t=" << mCurrentFrame.mTimeStamp
+                                     << " after " << mCurrentFrame.mTimeStamp - mTimeStampLost << " s" << endl;
+                        }
                         else
                             bOK = false;
 
@@ -2600,8 +2687,21 @@ void Tracking::Track()
                 Verbose::PrintMess("Track lost for less than one second...", Verbose::VERBOSITY_NORMAL);
                 if(!pCurrentMap->isImuInitialized() || !pCurrentMap->GetIniertialBA2())
                 {
-                    cout << "IMU is not or recently initialized. Reseting active map..." << endl;
-                    mpSystem->ResetActiveMap();
+                    if(mbKeepMapOnEarlyLoss && pCurrentMap->KeyFramesInMap() >= kMinKeyFramesToKeep)
+                    {
+                        // Project option: keep the map, and undo a recent IMU
+                        // initialization at the start of the next frame.
+                        mbImuRollbackPending = pCurrentMap->isImuInitialized();
+                        cout << "[EARLY LOSS] t=" << mCurrentFrame.mTimeStamp
+                             << " KFs=" << pCurrentMap->KeyFramesInMap()
+                             << " imu_initialized=" << pCurrentMap->isImuInitialized()
+                             << " -> keep map" << (mbImuRollbackPending ? ", roll back IMU" : "") << endl;
+                    }
+                    else
+                    {
+                        cout << "IMU is not or recently initialized. Reseting active map..." << endl;
+                        mpSystem->ResetActiveMap();
+                    }
                 }
 
                 mState=RECENTLY_LOST;
@@ -3586,7 +3686,7 @@ bool Tracking::TrackLocalMap()
 
     if (mSensor == System::IMU_MONOCULAR)
     {
-        if((mnMatchesInliers<15 && mpAtlas->isImuInitialized())||(mnMatchesInliers<50 && !mpAtlas->isImuInitialized()))
+        if((mnMatchesInliers<15 && mpAtlas->isImuInitialized())||(mnMatchesInliers<mnPreInitMinInliers && !mpAtlas->isImuInitialized()))
         {
             return localMapResult(false, "imu_mono_inliers_below_threshold");
         }

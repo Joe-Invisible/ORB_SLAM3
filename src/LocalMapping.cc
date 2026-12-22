@@ -319,6 +319,7 @@ void LocalMapping::Run()
         }
 
         ResetIfRequested();
+        RollBackImuIfRequested();
 
         // Tracking will see that Local Mapping is busy
         SetAcceptKeyFrames(true);
@@ -1424,7 +1425,8 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     // single-scale fit. vpKF keeps the whole chain, which is scaled and
     // refined by the full inertial BA as in upstream. Empty = whole map.
     std::vector<KeyFrame*> vpWindow;
-    const float windowLength = mpTracker->PreInitWindow();
+    const bool bGate = mpTracker->InitScaleGate();
+    const float windowLength = bGate ? mpTracker->InitGateWindow() : mpTracker->PreInitWindow();
     if(bFirstInit && windowLength > 0.f)
     {
         vpWindow = RecentKeyFrames(vpKF, windowLength);
@@ -1432,6 +1434,39 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
         const double windowSpan = vpWindow.back()->mTimeStamp - vpWindow.front()->mTimeStamp;
         if(static_cast<int>(vpWindow.size()) < nMinKF || windowSpan < minTime)
             return;
+    }
+
+    // Project option (IMU.InitScaleGate): a gated attempt is made at most
+    // once every InitGateInterval seconds of a map, since it solves a
+    // visual-inertial BA.
+    if(bGate && bFirstInit)
+    {
+        const double windowSpan = vpWindow.back()->mTimeStamp - vpWindow.front()->mTimeStamp;
+        if(windowSpan < mpTracker->InitGateMinSpan())
+            return;
+
+        if(pMap != mpScaleGateMap)
+        {
+            mpScaleGateMap = pMap;
+            mdNextScaleGate = 0.0;
+        }
+        if(mpCurrentKeyFrame->mTimeStamp < mdNextScaleGate)
+            return;
+        mdNextScaleGate = mpCurrentKeyFrame->mTimeStamp + mpTracker->InitGateInterval();
+    }
+
+    // With the gate, only the keyframes of the accepted window carry IMU
+    // terms (bImu); older ones stay visual-only. The later inertial-only
+    // optimizations (VIBA 1 and 2) use those keyframes only.
+    if(bGate && !bFirstInit)
+    {
+        for(KeyFrame* pKFi : vpKF)
+        {
+            if(pKFi->bImu)
+                vpWindow.push_back(pKFi);
+        }
+        if(vpWindow.size() == vpKF.size())
+            vpWindow.clear();
     }
     const bool bWindowed = !vpWindow.empty();
     std::vector<KeyFrame*>& vpInitKF = bWindowed ? vpWindow : vpKF;
@@ -1497,7 +1532,6 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
             vpWindow.push_back(mpCurrentKeyFrame);
     }
 
-    const int N = vpKF.size();
     IMU::Bias b(0,0,0,0,0,0);
 
     // Compute and KF velocities mRwg estimation
@@ -1562,15 +1596,45 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     // The optimization writes its biases into the keyframes and
     // reintegrates them. Keep the previous biases so a rejected attempt can
     // be undone (tracking copies the last keyframe's bias into new frames).
+    const bool bGateAttempt = bGate && bFirstInit;
     std::vector<IMU::Bias> previousBiases;
-    if(checkMode >= 2)
+    if(checkMode >= 2 || bGateAttempt)
     {
         for(KeyFrame* pKF : vpKF)
             previousBiases.push_back(pKF->GetImuBias());
     }
-    Optimizer::InertialOptimization(pMap, mRwg, mScale, mbg, mba, mbMonocular, infoInertial, false, false, priorG, priorA,
-                                    bWindowed ? &vpWindow : nullptr,
-                                    checkMode > 0 ? &scaleProfile : nullptr);
+    // Project option (IMU.InitGateRefine): after a gated initialization,
+    // VIBA 1 and 2 re-estimate scale and gravity with the gate's BA (free
+    // poses) on the newest inertial keyframes instead of upstream's
+    // inertial-only optimization with fixed poses, which shrank a correct
+    // scale by 0.55-0.98 on KITTI 06. As in DM-VIO, the new estimate is only
+    // taken if its scale is at least as certain as the accepted one;
+    // otherwise scale and gravity are left unchanged. The full inertial BA
+    // below runs in both cases.
+    //
+    // The BA keeps an accelerometer bias prior even where upstream has none
+    // (VIBA 2: priorA = 0), at upstream's VIBA 1 value. With free poses,
+    // free gravity and a free bias, gravity tilted by about 2 degrees and
+    // the bias rose to 0.5 m/s^2 (KITTI 06; ground truth gives ~0.005), and
+    // the next ScaleRefinement then shrank the map by 0.16.
+    const bool bGateRefine = bGate && !bFirstInit && mpTracker->InitGateRefine();
+    if(bGateRefine)
+    {
+        const float kRefinePriorA = 1e5f;
+        const float refinePriorA = priorA > 0.f ? priorA : kRefinePriorA;
+        const std::vector<KeyFrame*> vpRefineWindow = RecentKeyFrames(vpInitKF, mpTracker->InitGateWindow());
+        if(!ScaleGateAccepts(vpRefineWindow, vpKF, refinePriorA, false, mdAcceptedScaleSigma))
+        {
+            mScale = 1.0;
+            mRwg = Eigen::Matrix3d::Identity();
+        }
+    }
+    else
+    {
+        Optimizer::InertialOptimization(pMap, mRwg, mScale, mbg, mba, mbMonocular, infoInertial, false, false, priorG, priorA,
+                                        bWindowed ? &vpWindow : nullptr,
+                                        checkMode > 0 ? &scaleProfile : nullptr);
+    }
 
     if(bWindowed)
     {
@@ -1647,6 +1711,24 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
         }
     }
 
+    if(bGateAttempt && !ScaleGateAccepts(vpInitKF, vpKF, priorA, mpTracker->InitGateMultiStart(),
+                                          mpTracker->InitMaxScaleSigma()))
+    {
+        for(size_t i = 0; i < vpKF.size(); ++i)
+        {
+            KeyFrame* pKF = vpKF[i];
+            if(pKF->isBad())
+                continue;
+
+            pKF->SetNewBias(previousBiases[i]);
+            if(pKF->mpImuPreintegrated)
+                pKF->mpImuPreintegrated->Reintegrate();
+        }
+
+        bInitializing=false;
+        return;
+    }
+
     if (mScale<1e-1)
     {
         cout << "scale too small" << endl;
@@ -1666,10 +1748,13 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
 
         // Check if initialization OK
         if (!pMap->isImuInitialized())
-            for (int i = 0; i < N; i++) {
-                KeyFrame *pKF2 = vpKF[i];
+        {
+            const std::vector<KeyFrame*>& vpInertial = bGateAttempt ? vpWindow : vpKF;
+            for (size_t i = 0; i < vpInertial.size(); i++) {
+                KeyFrame *pKF2 = vpInertial[i];
                 pKF2->bImu = true;
             }
+        }
     }
 
     {

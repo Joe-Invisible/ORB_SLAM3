@@ -163,6 +163,26 @@ public:
     int WindowedBAMode() const { return mnWindowedBA; }
     int WindowedBAKeyFrames() const { return mnWindowedBAKeyFrames; }
     float WindowedBAInterval() const { return mfWindowedBAInterval; }
+    bool WindowedBAFixGravity() const { return mbWindowedBAFixGravity; }
+
+    // Project option (IMU.KeepMapOnEarlyLoss): when tracking fails before the
+    // second inertial BA, keep a map of at least kMinKeyFramesToKeep
+    // keyframes instead of resetting it, undo its IMU initialization, and
+    // relocalize visually. Upstream resets the map.
+    bool KeepMapOnEarlyLoss() const { return mbKeepMapOnEarlyLoss; }
+    static const int kMinKeyFramesToKeep = 10;
+
+    // Project option (IMU.InitScaleGate), see LocalMapping::ScaleGateAccepts.
+    // A maximum sigma of 0 never accepts: tracking stays visual and every
+    // attempt is only logged.
+    bool InitScaleGate() const { return mbInitScaleGate; }
+    float InitMaxScaleSigma() const { return mfInitMaxScaleSigma; }
+    float InitGateWindow() const { return mfInitGateWindow; }
+    float InitGateInterval() const { return mfInitGateInterval; }
+    float InitMaxImuChi2() const { return mfInitMaxImuChi2; }
+    float InitGateMinSpan() const { return mfInitGateMinSpan; }
+    bool InitGateMultiStart() const { return mbInitGateMultiStart; }
+    bool InitGateRefine() const { return mbInitGateRefine; }
     const std::string& WindowedBAExportDirectory() const { return msWindowedBAExportDirectory; }
 
     // Tracking states
@@ -424,7 +444,32 @@ protected:
     int mnWindowedBA = WINDOWED_BA_OFF;
     int mnWindowedBAKeyFrames = 100;
     float mfWindowedBAInterval = 5.f;
+    // Hold gravity at the map's direction in every window (IMU.WindowedBAFixGravity).
+    bool mbWindowedBAFixGravity = false;
     std::string msWindowedBAExportDirectory; // empty = no export
+
+    // Project option: see KeepMapOnEarlyLoss(). A rollback decided while the
+    // map update mutex is held runs at the start of the next frame.
+    bool mbKeepMapOnEarlyLoss = false;
+
+    // Project option: see InitScaleGate().
+    bool mbInitScaleGate = false;
+    float mfInitMaxScaleSigma = 0.1f;
+    float mfInitGateWindow = 10.f;
+    float mfInitGateInterval = 1.f;
+    float mfInitMaxImuChi2 = 0.f;
+    float mfInitGateMinSpan = 0.f;
+    bool mbInitGateMultiStart = false;
+    bool mbInitGateRefine = false;
+
+    // Project option (IMU.PreInitMinInliers): inliers TrackLocalMap needs in
+    // monocular-inertial mode before IMU initialization. Upstream: 50.
+    // Campos et al. (ICRA 2020) describe this phase as pure monocular SLAM,
+    // whose threshold is 30.
+    int mnPreInitMinInliers = 50;
+    void PrintInitScaleGate() const;
+    bool mbImuRollbackPending = false;
+    void RollBackImuInitialization(Map* pMap);
 
     //New KeyFrame rules (according to fps)
     int mMinFrames;

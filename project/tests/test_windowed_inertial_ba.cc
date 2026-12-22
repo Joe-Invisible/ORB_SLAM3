@@ -364,6 +364,65 @@ void TestConstantVelocityIsUncertain(GeometricCamera* camera)
     Require(result.relativeScaleSigma > 20 * walkingSigma, "constant velocity should leave the scale uncertain");
 }
 
+// A tight prior should hold the accelerometer bias near zero, and a loose one
+// should change nothing.
+void TestAccBiasPrior(GeometricCamera* camera)
+{
+    const auto solve = [&](double sigma, const Vector3d& trueBias) {
+        ScenarioOptions scenarioOptions;
+        scenarioOptions.accBias = trueBias;
+        Scenario scenario = MakeScenario(Walking(), scenarioOptions, camera, 6);
+        WindowedBAOptions options;
+        options.iterations = 20;
+        options.accBiasSigma = sigma;
+        const WindowedBAResult result =
+            SolveWindowedInertialBA(scenario.keyFrames, scenario.points, scenario.observations, options);
+        Require(result.valid, "solver failed");
+        std::cout << "accelerometer bias prior " << sigma << ": bias ["
+                  << scenario.keyFrames.front().accBias.transpose() << "], scale " << result.scale
+                  << ", relative sigma " << result.relativeScaleSigma << "\n";
+        return std::make_pair(scenario.keyFrames.front().accBias, result.relativeScaleSigma);
+    };
+
+    const Vector3d trueBias = ScenarioOptions().accBias;
+    const auto none = solve(0.0, trueBias);
+    const auto loose = solve(10.0, trueBias);
+    const auto tight = solve(1e-4, trueBias);
+    RequireNear((loose.first - none.first).norm(), 0.0, 1e-3, "bias change from a loose prior");
+    RequireNear(tight.first.norm(), 0.0, 0.01, "bias with a tight prior");
+
+    // A correct prior adds information. A wrong one, as above, need not reduce
+    // the uncertainty: it raises the IMU errors, and the robust kernel then
+    // gives the IMU less weight.
+    const auto unbiasedNone = solve(0.0, Vector3d::Zero());
+    const auto unbiasedTight = solve(1e-4, Vector3d::Zero());
+    Require(unbiasedTight.second < unbiasedNone.second, "a correct prior should reduce the scale uncertainty");
+}
+
+// With the map's gravity right, holding it fixed should keep Rwg at the
+// identity and still recover the scale and the accelerometer bias.
+void TestFixedGravity(GeometricCamera* camera)
+{
+    ScenarioOptions scenarioOptions;
+    scenarioOptions.scale = 1.25;
+    scenarioOptions.tiltDegrees = 0.0;
+    Scenario scenario = MakeScenario(Walking(), scenarioOptions, camera, 7);
+
+    WindowedBAOptions options;
+    options.iterations = 20;
+    options.fixGravity = true;
+    const WindowedBAResult result =
+        SolveWindowedInertialBA(scenario.keyFrames, scenario.points, scenario.observations, options);
+    const Vector3d accBias = scenario.keyFrames.back().accBias;
+    std::cout << "fixed gravity: scale " << result.scale << ", relative sigma " << result.relativeScaleSigma
+              << ", accelerometer bias [" << accBias.transpose() << "]\n";
+
+    Require(result.valid, "solver failed");
+    Require(result.Rwg.isApprox(Matrix3d::Identity()), "gravity moved although it is fixed");
+    RequireNear(result.scale / scenarioOptions.scale, 1.0, 0.02, "scale ratio");
+    RequireNear((accBias - scenarioOptions.accBias).norm(), 0.0, 0.03, "accelerometer bias error");
+}
+
 void TestRejectsUnusableWindows(GeometricCamera* camera)
 {
     Scenario scenario = MakeScenario(Walking(), ScenarioOptions(), camera, 4);
@@ -414,6 +473,8 @@ int main()
         {"recovers scale, gravity and bias", TestRecoversScaleGravityAndBias},
         {"scale sigma is calibrated", TestScaleSigmaIsCalibrated},
         {"constant velocity is uncertain", TestConstantVelocityIsUncertain},
+        {"accelerometer bias prior", TestAccBiasPrior},
+        {"fixed gravity", TestFixedGravity},
         {"rejects unusable windows", TestRejectsUnusableWindows},
         {"file round trip", TestFileRoundTrip},
     };
