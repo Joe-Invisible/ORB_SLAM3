@@ -183,6 +183,10 @@ public:
     float InitGateMinSpan() const { return mfInitGateMinSpan; }
     bool InitGateMultiStart() const { return mbInitGateMultiStart; }
     bool InitGateRefine() const { return mbInitGateRefine; }
+
+    // Project option (IMU.VIBA2MinTurning, degrees), see
+    // LocalMapping::WaitsForTurningBeforeBA2. 0 = upstream.
+    float Viba2MinTurning() const { return mfViba2MinTurning; }
     const std::string& WindowedBAExportDirectory() const { return msWindowedBAExportDirectory; }
 
     // Tracking states
@@ -461,6 +465,9 @@ protected:
     float mfInitGateMinSpan = 0.f;
     bool mbInitGateMultiStart = false;
     bool mbInitGateRefine = false;
+
+    // Project option: see Viba2MinTurning().
+    float mfViba2MinTurning = 0.f;
 
     // Project option (IMU.PreInitMinInliers): inliers TrackLocalMap needs in
     // monocular-inertial mode before IMU initialization. Upstream: 50.

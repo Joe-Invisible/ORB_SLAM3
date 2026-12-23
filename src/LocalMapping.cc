@@ -237,7 +237,15 @@ void LocalMapping::Run()
                 vdKFCulling_ms.push_back(timeKFCulling_ms);
 #endif
 
-                if ((mTinit<50.0f) && mbInertial)
+                // Project option (IMU.VIBA2MinTurning): VIBA 2 may come later
+                // than upstream, also after the 50 s limit. The scale
+                // refinements, which follow VIBA 2 in upstream, wait with it.
+                const bool bBA2Waits = mbInertial && WaitsForTurningBeforeBA2();
+                const bool bBA2Late = mbInertial && mpTracker->Viba2MinTurning() > 0.f &&
+                        mpCurrentKeyFrame->GetMap()->GetIniertialBA1() &&
+                        !mpCurrentKeyFrame->GetMap()->GetIniertialBA2();
+
+                if ((mTinit<50.0f || bBA2Late) && mbInertial)
                 {
                     if(mpCurrentKeyFrame->GetMap()->isImuInitialized() && mpTracker->mState==Tracking::OK) // Enter here everytime local-mapping is called
                     {
@@ -257,7 +265,7 @@ void LocalMapping::Run()
                             }
                         }
                         else if(!mpCurrentKeyFrame->GetMap()->GetIniertialBA2()){
-                            if (mTinit>15.0f){
+                            if (mTinit>15.0f && !bBA2Waits){
                                 cout << "start VIBA 2" << endl;
                                 mpCurrentKeyFrame->GetMap()->SetIniertialBA2();
                                 if (mbMonocular)
@@ -273,7 +281,8 @@ void LocalMapping::Run()
                         }
 
                         // scale refinement
-                        if (mpTracker->LifetimeRefinementMode() == Tracking::LIFETIME_REFINEMENT_OFF &&
+                        if (!bBA2Waits &&
+                                mpTracker->LifetimeRefinementMode() == Tracking::LIFETIME_REFINEMENT_OFF &&
                                 ((mpAtlas->KeyFramesInMap())<=200) &&
                                 ((mTinit>25.0f && mTinit<25.5f)||
                                 (mTinit>35.0f && mTinit<35.5f)||

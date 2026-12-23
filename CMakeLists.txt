@@ -65,6 +65,7 @@ project/inertial/WindowedInertialRefinement.cc
 project/inertial/EarlyLossRecovery.cc
 project/inertial/WindowedBAWindow.cc
 project/inertial/ImuInitScaleGate.cc
+project/inertial/InertialBA2Turning.cc
 src/Converter.cc
 src/MapPoint.cc
 src/KeyFrame.cc

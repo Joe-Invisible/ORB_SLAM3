@@ -149,6 +149,10 @@ protected:
     // Project fix: true if pMap is the atlas's current map, which is the map
     // tracking works on.
     bool IsTrackingMap(Map* pMap);
+
+    // Project option (IMU.VIBA2MinTurning): true while the second inertial BA
+    // is due next but the map has not turned enough for it.
+    bool WaitsForTurningBeforeBA2();
     void CreateNewMapPoints();
 
     void MapPointCulling();

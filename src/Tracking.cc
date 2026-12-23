@@ -639,6 +639,9 @@ void Tracking::newParameterLoader(Settings *settings) {
     mfInitGateMinSpan = settings->initGateMinSpan();
     mbInitGateMultiStart = settings->initGateMultiStart();
     mbInitGateRefine = settings->initGateRefine();
+    mfViba2MinTurning = settings->viba2MinTurning();
+    if(mfViba2MinTurning > 0.f)
+        cout << "VIBA 2 waits for turning: " << mfViba2MinTurning << " deg" << endl;
     mnPreInitMinInliers = settings->preInitMinInliers();
     PrintInitScaleGate();
     msWindowedBAExportDirectory = settings->windowedBAExportDirectory();
@@ -1454,6 +1457,11 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
     node = fSettings["IMU.InitGateRefine"];
     if(!node.empty() && node.isInt())
         mbInitGateRefine = node.operator int() != 0;
+    node = fSettings["IMU.VIBA2MinTurning"];
+    if(!node.empty() && node.isReal())
+        mfViba2MinTurning = node.real();
+    if(mfViba2MinTurning > 0.f)
+        cout << "VIBA 2 waits for turning: " << mfViba2MinTurning << " deg" << endl;
     node = fSettings["IMU.PreInitMinInliers"];
     if(!node.empty() && node.isInt())
         mnPreInitMinInliers = node.operator int();

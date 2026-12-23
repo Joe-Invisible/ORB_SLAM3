@@ -577,6 +577,12 @@ namespace ORB_SLAM3 {
         if(found){
             initGateRefine_ = readParameter<int>(fSettings,"IMU.InitGateRefine",found,false) != 0;
         }
+        // VIBA 2 waits until two keyframes of the map differ by at least this
+        // angle in degrees (default 0 = upstream, 15 s after the start).
+        readParameter<float>(fSettings,"IMU.VIBA2MinTurning",found,false);
+        if(found){
+            viba2MinTurning_ = readParameter<float>(fSettings,"IMU.VIBA2MinTurning",found,false);
+        }
         // Tracking inliers needed by monocular-inertial tracking before IMU
         // initialization (default 50 as upstream; pure monocular uses 30).
         readParameter<int>(fSettings,"IMU.PreInitMinInliers",found,false);
