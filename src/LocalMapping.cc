@@ -1785,9 +1785,29 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
         return;
     }
 
+    // Project fix: the first estimate of scale and velocities keeps the visual
+    // poses fixed. If the camera hardly moved when the map was created, these
+    // poses are poor and the estimate is far off (TUM-VI room 1: often 0.1-0.5
+    // of the true size). The full inertial BA below repairs both. Upstream lets
+    // tracking use the first estimate while the BA runs, which often loses the
+    // new map. Here tracking waits (about 0.1-0.5 s, once per map) until the
+    // result of the BA has been applied.
+    unique_lock<mutex> firstInitLock(pMap->mMutexMapUpdate, std::defer_lock);
+    if(bFirstInit && bFIBA)
+        firstInitLock.lock();
+
+    // Locks the map update mutex, unless firstInitLock holds it already.
+    const auto lockMapUpdate = [&]()
+    {
+        unique_lock<mutex> lock(pMap->mMutexMapUpdate, std::defer_lock);
+        if(!firstInitLock.owns_lock())
+            lock.lock();
+        return lock;
+    };
+
     // Before this line we are not changing the map
     {
-        unique_lock<mutex> lock(pMap->mMutexMapUpdate);
+        unique_lock<mutex> lock = lockMapUpdate();
         if ((fabs(mScale - 1.f) > 0.00001) || !mbMonocular) {
             Sophus::SE3f Twg(mRwg.cast<float>().transpose(), Eigen::Vector3f::Zero());
             pMap->ApplyScaledRotation(Twg, mScale, true);
@@ -1811,7 +1831,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
         // are updated only while it still tracks pMap (checked under pMap's
         // update mutex, which tracking holds when it starts a new map after
         // losing track). Upstream did this outside the lock, unconditionally.
-        unique_lock<mutex> lock(pMap->mMutexMapUpdate);
+        unique_lock<mutex> lock = lockMapUpdate();
         const bool bTrackingMap = IsTrackingMap(pMap);
 
         if (bTrackingMap)
@@ -1848,7 +1868,7 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     Verbose::PrintMess("Global Bundle Adjustment finished\nUpdating map ...", Verbose::VERBOSITY_NORMAL);
 
     // Get Map Mutex
-    unique_lock<mutex> lock(pMap->mMutexMapUpdate);
+    unique_lock<mutex> lock = lockMapUpdate();
 
     unsigned long GBAid = mpCurrentKeyFrame->mnId;
 
