@@ -41,7 +41,9 @@ class FrameDrawer
 {
 public:
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-    FrameDrawer(Atlas* pAtlas);
+    // Project: logFeaturePoints writes one row per feature and frame to
+    // feature_points.csv (setting System.LogFeaturePoints).
+    FrameDrawer(Atlas* pAtlas, bool logFeaturePoints = false);
 
     // Update info from the last processed frame.
     void Update(Tracking *pTracker);
@@ -59,6 +61,9 @@ public:
 protected:
 
     void DrawTextInfo(cv::Mat &im, int nState, double elapsedTime, cv::Mat &imText);
+
+    // Project: append the features of the last processed frame to feature_points.csv.
+    void LogFeaturePoints(Tracking *pTracker, double elapsedTime);
 
     // Info of the frame to be drawn
     cv::Mat mIm, mImRight;
@@ -80,6 +85,7 @@ protected:
     bool mbHaveFirstTimestamp = false;
 
     Atlas* mpAtlas;
+    bool mbLogFeaturePoints;
 
     std::mutex mMutex;
     unsigned long mnUpdates = 0;

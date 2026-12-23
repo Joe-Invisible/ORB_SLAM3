@@ -5,6 +5,7 @@ Offline person-mask / ORB-feature analysis for TUM RGB-D + ORB-SLAM3 logs.
 Inputs
 ------
 1. feature_points.csv generated from the modified FrameDrawer.cc
+   (set System.LogFeaturePoints: 1 in the settings file; it is off by default)
 2. TUM RGB-D rgb/ directory containing timestamp-named PNG files
 
 Outputs

@@ -43,7 +43,8 @@ cv::Scalar FeatureSemanticColor(project_filtering::PointClassification classific
 
 } // namespace
 
-FrameDrawer::FrameDrawer(Atlas* pAtlas):both(false),mpAtlas(pAtlas)
+FrameDrawer::FrameDrawer(Atlas* pAtlas, bool logFeaturePoints):
+    both(false),mpAtlas(pAtlas),mbLogFeaturePoints(logFeaturePoints)
 {
     mState=Tracking::SYSTEM_NOT_READY;
     mIm = cv::Mat(480,640,CV_8UC3, cv::Scalar(0,0,0));
@@ -506,10 +507,6 @@ void FrameDrawer::Update(Tracking *pTracker)
     static std::ofstream featureLog("feature_counts.csv");
     static bool headerWritten = false;
 
-    // Per-feature log. For RGB-D, this logs all keypoints in mvCurrentKeys.
-    static std::ofstream featurePointLog("feature_points.csv");
-    static bool pointHeaderWritten = false;
-
     // Keep the log time relative to the first frame seen by FrameDrawer.
     static double firstTimestamp = -1.0;
 
@@ -517,13 +514,6 @@ void FrameDrawer::Update(Tracking *pTracker)
     {
         featureLog << "time,total_orb,map_inliers,vo_inliers,outliers\n";
         headerWritten = true;
-    }
-
-    if(!pointHeaderWritten)
-    {
-        featurePointLog
-            << "time,timestamp,feature_id,x,y,status,map_point_id,observations\n";
-        pointHeaderWritten = true;
     }
 
     const double timestamp = pTracker->mCurrentFrame.mTimeStamp;
@@ -614,6 +604,27 @@ void FrameDrawer::Update(Tracking *pTracker)
                << nOutliers << "\n";
     featureLog.flush();
 
+    if(mbLogFeaturePoints)
+        LogFeaturePoints(pTracker, elapsedTime);
+
+    mState=static_cast<int>(pTracker->mLastProcessedState);
+}
+
+void FrameDrawer::LogFeaturePoints(Tracking *pTracker, double elapsedTime)
+{
+    // For RGB-D, this logs all keypoints in mvCurrentKeys.
+    static std::ofstream featurePointLog("feature_points.csv");
+    static bool pointHeaderWritten = false;
+
+    if(!pointHeaderWritten)
+    {
+        featurePointLog
+            << "time,timestamp,feature_id,x,y,status,map_point_id,observations\n";
+        pointHeaderWritten = true;
+    }
+
+    const double timestamp = pTracker->mCurrentFrame.mTimeStamp;
+
     // One row per ORB feature in the main/left image.
     // status is one of:
     //   orb_only    : extracted ORB feature with no accepted MapPoint association
@@ -667,8 +678,6 @@ void FrameDrawer::Update(Tracking *pTracker)
 
         featurePointLog << "," << observations << "\n";
     }
-
-    mState=static_cast<int>(pTracker->mLastProcessedState);
 }
 
 } //namespace ORB_SLAM

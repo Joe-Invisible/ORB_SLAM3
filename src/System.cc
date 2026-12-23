@@ -188,7 +188,11 @@ System::System(const string &strVocFile, const string &strSettingsFile, const eS
         mpAtlas->SetInertialSensor();
 
     //Create Drawers. These are used by the Viewer
-    mpFrameDrawer = new FrameDrawer(mpAtlas);
+    //Project: feature_points.csv holds every feature of every frame (100 MB or more
+    //for a short run), so it is only written on request.
+    node = fsSettings["System.LogFeaturePoints"];
+    const bool logFeaturePoints = !node.empty() && static_cast<int>(node) != 0;
+    mpFrameDrawer = new FrameDrawer(mpAtlas, logFeaturePoints);
     mpMapDrawer = new MapDrawer(mpAtlas, strSettingsFile, settings_);
 
     //Initialize the Tracking thread
