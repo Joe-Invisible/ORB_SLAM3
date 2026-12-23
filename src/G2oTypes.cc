@@ -761,15 +761,19 @@ void EdgePriorPoseImu::linearizeOplus()
 
 void EdgePriorAcc::linearizeOplus()
 {
-    // Jacobian wrt bias
-    _jacobianOplusXi.block<3,3>(0,0) = Eigen::Matrix3d::Identity();
+    // Jacobian wrt bias. Project fix: the error is prior - bias, so the
+    // Jacobian is -I. Upstream has +I, which pushes the bias away from the
+    // prior and stops the full inertial BA when the prior dominates its cost.
+    _jacobianOplusXi.block<3,3>(0,0) = -Eigen::Matrix3d::Identity();
 
 }
 
 void EdgePriorGyro::linearizeOplus()
 {
-    // Jacobian wrt bias
-    _jacobianOplusXi.block<3,3>(0,0) = Eigen::Matrix3d::Identity();
+    // Jacobian wrt bias. Project fix: the error is prior - bias, so the
+    // Jacobian is -I. Upstream has +I, which pushes the bias away from the
+    // prior and stops the full inertial BA when the prior dominates its cost.
+    _jacobianOplusXi.block<3,3>(0,0) = -Eigen::Matrix3d::Identity();
 
 }
 

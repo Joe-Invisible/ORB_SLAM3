@@ -27,6 +27,7 @@
 
 #include<mutex>
 #include<chrono>
+#include<cmath>
 #include<cstdlib>
 
 namespace ORB_SLAM3
@@ -1371,6 +1372,41 @@ bool LocalMapping::ThinKeyFramesForImuInit(std::vector<KeyFrame*>& vpKF, float i
     return true;
 }
 
+namespace
+{
+
+// Scale change made by a full BA that has not been applied yet: the length of
+// the path through the newest optimized keyframes (temporal order) after the
+// BA divided by the length before it.
+float ScaleChangeOfBA(const vector<KeyFrame*>& vpKF, unsigned long nBAId)
+{
+    const size_t nMaxKFs = 10;
+
+    vector<KeyFrame*> vpNewest;
+    for(auto it = vpKF.rbegin(); it != vpKF.rend() && vpNewest.size() < nMaxKFs; ++it)
+    {
+        KeyFrame* pKF = *it;
+        if(!pKF->isBad() && pKF->mnBAGlobalForKF == nBAId)
+            vpNewest.push_back(pKF);
+    }
+
+    float lengthBefore = 0.f;
+    float lengthAfter = 0.f;
+    for(size_t i = 1; i < vpNewest.size(); ++i)
+    {
+        KeyFrame* pKF1 = vpNewest[i - 1];
+        KeyFrame* pKF2 = vpNewest[i];
+        lengthBefore += (pKF1->GetCameraCenter() - pKF2->GetCameraCenter()).norm();
+        lengthAfter += (pKF1->mTcwGBA.inverse().translation() - pKF2->mTcwGBA.inverse().translation()).norm();
+    }
+
+    const float scale = lengthAfter / lengthBefore;
+    const bool bValid = lengthBefore > 0.f && std::isfinite(scale) && scale > 0.f;
+    return bValid ? scale : 1.f;
+}
+
+} // namespace
+
 void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
 {
     if (mbResetRequested)
@@ -1811,6 +1847,12 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
         lpKF.push_back(mpCurrentKeyFrame);
     }
 
+    // Project fix: keyframes and points created while the BA was running are
+    // still in the map scale from before it. Upstream moves them rigidly with
+    // their parent, so their distances and speeds keep the old scale and
+    // tracking is lost when the BA changes the scale much.
+    const float baScale = mbMonocular ? ScaleChangeOfBA(vpKF, GBAid) : 1.f;
+
     // Correct keyframes starting at map first keyframe
     list<KeyFrame*> lpKFtoCheck(pMap->mvpKeyFrameOrigins.begin(),pMap->mvpKeyFrameOrigins.end());
 
@@ -1828,11 +1870,12 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
             if(pChild->mnBAGlobalForKF!=GBAid)
             {
                 Sophus::SE3f Tchildc = pChild->GetPose() * Twc;
+                Tchildc.translation() *= baScale;
                 pChild->mTcwGBA = Tchildc * pKF->mTcwGBA;
 
                 Sophus::SO3f Rcor = pChild->mTcwGBA.so3().inverse() * pChild->GetPose().so3();
                 if(pChild->isVelocitySet()){
-                    pChild->mVwbGBA = Rcor * pChild->GetVelocity();
+                    pChild->mVwbGBA = baScale * (Rcor * pChild->GetVelocity());
                 }
                 else {
                     Verbose::PrintMess("Child velocity empty!! ", Verbose::VERBOSITY_NORMAL);
@@ -1887,9 +1930,18 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
             Eigen::Vector3f Xc = pRefKF->mTcwBefGBA * pMP->GetWorldPos();
 
             // Backproject using corrected camera
-            pMP->SetWorldPos(pRefKF->GetPoseInverse() * Xc);
+            pMP->SetWorldPos(pRefKF->GetPoseInverse() * (baScale * Xc));
         }
+
+        // Project fix: the BA may change the map scale. Refresh the range of
+        // viewing distances of the point as well; with the range of the old
+        // scale, tracking finds no map point in the next frame.
+        pMP->UpdateNormalAndDepth();
     }
+
+    // The tracker's frames are stored relative to their keyframes.
+    if(mbMonocular && IsTrackingMap(pMap))
+        mpTracker->UpdateFrameIMU(baScale, mpCurrentKeyFrame->GetImuBias(), mpCurrentKeyFrame);
 
     Verbose::PrintMess("Map updated!", Verbose::VERBOSITY_NORMAL);
 

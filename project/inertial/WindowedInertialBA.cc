@@ -60,8 +60,9 @@ private:
     Eigen::Vector3d mOrigin;
 };
 
-// Zero-mean prior on an accelerometer bias. Upstream's EdgePriorAcc has the
-// wrong sign in its Jacobian, which would push the bias away from the prior.
+// Zero-mean prior on an accelerometer bias. Written separately because
+// upstream's EdgePriorAcc had the wrong sign in its Jacobian (since fixed in
+// src/G2oTypes.cc).
 class EdgeAccBiasPrior : public g2o::BaseUnaryEdge<3, Eigen::Vector3d, VertexAccBias>
 {
 public:

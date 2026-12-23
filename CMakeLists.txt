@@ -619,6 +619,10 @@ set_target_properties(test_rgbd_feature_mask PROPERTIES RUNTIME_OUTPUT_DIRECTORY
 add_executable(test_reprojection_error EXCLUDE_FROM_ALL project/tests/test_reprojection_error.cc)
 set_target_properties(test_reprojection_error PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
+add_executable(test_bias_prior_edges EXCLUDE_FROM_ALL project/tests/test_bias_prior_edges.cc)
+target_link_libraries(test_bias_prior_edges ${PROJECT_NAME})
+set_target_properties(test_bias_prior_edges PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
 add_executable(test_windowed_inertial_ba EXCLUDE_FROM_ALL project/tests/test_windowed_inertial_ba.cc)
 target_link_libraries(test_windowed_inertial_ba ${PROJECT_NAME})
 set_target_properties(test_windowed_inertial_ba PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

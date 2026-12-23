@@ -710,7 +710,9 @@ namespace ORB_SLAM3 {
             output << " ]" << endl;
         }
 
-        if(settings.sensor_ == System::STEREO || settings.sensor_ == System::IMU_STEREO){
+        // Rectified stereo has no second camera model: both images share camera 1.
+        if((settings.sensor_ == System::STEREO || settings.sensor_ == System::IMU_STEREO) &&
+            settings.cameraType_ != Settings::Rectified){
             output << "\t-Camera 2 parameters (";
             if(settings.cameraType_ == Settings::PinHole || settings.cameraType_ ==  Settings::Rectified){
                 output << "Pinhole";
