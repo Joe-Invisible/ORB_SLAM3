@@ -113,6 +113,7 @@ namespace ORB_SLAM3 {
         float initMaxImuChi2() {return initMaxImuChi2_;}
         float initGateMinSpan() {return initGateMinSpan_;}
         float viba2MinTurning() {return viba2MinTurning_;}
+        float viba2AccBiasSigma() {return viba2AccBiasSigma_;}
         bool initGateMultiStart() {return initGateMultiStart_;}
         bool initGateRefine() {return initGateRefine_;}
         int preInitMinInliers() {return preInitMinInliers_;}
@@ -240,6 +241,7 @@ namespace ORB_SLAM3 {
         float initMaxImuChi2_ = 0.f;
         float initGateMinSpan_ = 0.f;
         float viba2MinTurning_ = 0.f;
+        float viba2AccBiasSigma_ = 0.f;
         bool initGateMultiStart_ = false;
         bool initGateRefine_ = false;
         int preInitMinInliers_ = 50;

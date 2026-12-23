@@ -583,6 +583,12 @@ namespace ORB_SLAM3 {
         if(found){
             viba2MinTurning_ = readParameter<float>(fSettings,"IMU.VIBA2MinTurning",found,false);
         }
+        // Standard deviation (m/s^2) of a zero-mean prior on the accelerometer
+        // bias in VIBA 2 (default 0 = no prior, as upstream).
+        readParameter<float>(fSettings,"IMU.VIBA2AccBiasSigma",found,false);
+        if(found){
+            viba2AccBiasSigma_ = readParameter<float>(fSettings,"IMU.VIBA2AccBiasSigma",found,false);
+        }
         // Tracking inliers needed by monocular-inertial tracking before IMU
         // initialization (default 50 as upstream; pure monocular uses 30).
         readParameter<int>(fSettings,"IMU.PreInitMinInliers",found,false);

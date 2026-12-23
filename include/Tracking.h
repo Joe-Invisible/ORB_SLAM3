@@ -187,6 +187,14 @@ public:
     // Project option (IMU.VIBA2MinTurning, degrees), see
     // LocalMapping::WaitsForTurningBeforeBA2. 0 = upstream.
     float Viba2MinTurning() const { return mfViba2MinTurning; }
+
+    // Project option (IMU.VIBA2AccBiasSigma, m/s^2): information of the
+    // zero-mean accelerometer bias prior in VIBA 2. 0 = no prior (upstream).
+    float Viba2AccBiasInformation() const
+    {
+        const float sigma = mfViba2AccBiasSigma;
+        return sigma > 0.f ? 1.f / (sigma * sigma) : 0.f;
+    }
     const std::string& WindowedBAExportDirectory() const { return msWindowedBAExportDirectory; }
 
     // Tracking states
@@ -468,6 +476,9 @@ protected:
 
     // Project option: see Viba2MinTurning().
     float mfViba2MinTurning = 0.f;
+
+    // Project option: see Viba2AccBiasInformation().
+    float mfViba2AccBiasSigma = 0.f;
 
     // Project option (IMU.PreInitMinInliers): inliers TrackLocalMap needs in
     // monocular-inertial mode before IMU initialization. Upstream: 50.

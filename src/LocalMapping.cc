@@ -268,10 +268,14 @@ void LocalMapping::Run()
                             if (mTinit>15.0f && !bBA2Waits){
                                 cout << "start VIBA 2" << endl;
                                 mpCurrentKeyFrame->GetMap()->SetIniertialBA2();
-                                if (mbMonocular)
-                                    InitializeIMU(0.f, 0.f, true);
-                                else
-                                    InitializeIMU(0.f, 0.f, true);
+
+                                // Project option (IMU.VIBA2AccBiasSigma):
+                                // upstream uses no bias prior here. On a
+                                // straight road VIBA 2 can then tilt the map
+                                // and hide the tilt behind a false bias; the
+                                // two no longer cancel after a turn.
+                                const float priorA = mpTracker->Viba2AccBiasInformation();
+                                InitializeIMU(0.f, priorA, true);
 
                                 mfNextLifetimeRefinement = mTinit + mpTracker->LifetimeRefinementInterval();
                                 mfNextWindowedBA = mTinit + mpTracker->WindowedBAInterval();
