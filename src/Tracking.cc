@@ -4651,7 +4651,10 @@ void Tracking::ResetActiveMap(bool bLocMap)
     mlbLost = lbLost;
 
     mnInitialFrameId = mCurrentFrame.mnId;
-    mnLastRelocFrameId = mCurrentFrame.mnId;
+
+    // Upstream also set mnLastRelocFrameId here. Every new map then had to
+    // meet the stricter rules for a recent relocalization for one second,
+    // e.g. 50 tracked points in TrackLocalMap whatever the sensor needs.
 
     mCurrentFrame = Frame();
     mLastFrame = Frame();
