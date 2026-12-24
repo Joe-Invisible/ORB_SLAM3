@@ -107,7 +107,10 @@ public:
     // Use this function if you have deactivated local mapping and you only want to localize the camera.
     void InformOnlyTracking(const bool &flag);
 
-    void UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurrentKeyFrame);
+    // pScaledKFs: the only keyframes that were rescaled by s; by default the
+    // whole map was.
+    void UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurrentKeyFrame,
+                        const std::set<KeyFrame*>* pScaledKFs = nullptr);
     KeyFrame* GetLastKeyFrame()
     {
         return mpLastKeyFrame;
@@ -157,8 +160,9 @@ public:
     // Project option read by LocalMapping::WindowedInertialRefinement.
     enum eWindowedBA{
         WINDOWED_BA_OFF=0,
-        WINDOWED_BA_LOG=1,      // compute and log, leave the map unchanged
-        WINDOWED_BA_APPLY=2
+        WINDOWED_BA_LOG=1,          // compute and log, leave the map unchanged
+        WINDOWED_BA_APPLY=2,        // apply, rescale the whole map
+        WINDOWED_BA_APPLY_WINDOW=3  // apply, rescale only the window
     };
     int WindowedBAMode() const { return mnWindowedBA; }
     int WindowedBAKeyFrames() const { return mnWindowedBAKeyFrames; }

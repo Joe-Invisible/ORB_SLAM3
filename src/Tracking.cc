@@ -4719,7 +4719,8 @@ void Tracking::InformOnlyTracking(const bool &flag)
     mbOnlyTracking = flag;
 }
 
-void Tracking::UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurrentKeyFrame)
+void Tracking::UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurrentKeyFrame,
+                              const std::set<KeyFrame*>* pScaledKFs)
 {
     Map * pMap = pCurrentKeyFrame->GetMap();
     size_t invalidReferences = 0;
@@ -4740,7 +4741,7 @@ void Tracking::UpdateFrameIMU(const float s, const IMU::Bias &b, KeyFrame* pCurr
             continue;
         }
 
-        if(pKF->GetMap() == pMap)
+        if(pKF->GetMap() == pMap && (!pScaledKFs || pScaledKFs->count(pKF)))
         {
             (*lit).translation() *= s;
         }
