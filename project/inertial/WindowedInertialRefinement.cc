@@ -43,8 +43,8 @@ const size_t kMinKeyFrames = 10;
 const double kMinScale = 0.1;
 const double kMaxScale = 10.0;
 
-// Largest share of points in the newer half of the window that older keyframes
-// may also see when only the window is rescaled, see OlderMapShare.
+// A keyframe is on ground mapped before if an earlier visit saw more than this
+// share of its points, see KeyFramesOnOlderMap.
 const double kMaxOlderMapShare = 0.2;
 
 using Window = WindowedBAWindow;
@@ -127,39 +127,51 @@ bool KeyFramesAfterWindow(const Window& window, KeyFrame* pNewestKF, vector<KeyF
     return false;
 }
 
-// Share of the points seen by the newer half of the window that keyframes from
-// before the window see as well. Driving on, the window touches the older map
-// only at its beginning and the share is small. In a place mapped before it is
-// large, and rescaling the window alone would tear the map apart.
-double OlderMapShare(const Window& window)
+// Share of the keyframe's points that keyframes up to lastOlderId see as well.
+double OlderMapShare(KeyFrame* pKF, long unsigned int lastOlderId)
 {
-    const long unsigned int firstId = window.vpKFs.front()->mnId;
-
-    set<MapPoint*> sPoints;
-    for(size_t i = window.vpKFs.size() / 2; i < window.vpKFs.size(); ++i)
-    {
-        for(MapPoint* pMP : window.vpKFs[i]->GetMapPointMatches())
-        {
-            if(pMP && !pMP->isBad())
-                sPoints.insert(pMP);
-        }
-    }
-    if(sPoints.empty())
-        return 1.0;
-
+    size_t numPoints = 0;
     size_t seenBefore = 0;
-    for(MapPoint* pMP : sPoints)
+    for(MapPoint* pMP : pKF->GetMapPointMatches())
     {
+        if(!pMP || pMP->isBad())
+            continue;
+
+        ++numPoints;
         for(const auto& observation : pMP->GetObservations())
         {
-            if(observation.first->mnId < firstId)
+            if(observation.first->mnId <= lastOlderId)
             {
                 ++seenBefore;
                 break;
             }
         }
     }
-    return static_cast<double>(seenBefore) / sPoints.size();
+    return numPoints == 0 ? 1.0 : static_cast<double>(seenBefore) / numPoints;
+}
+
+// Number of keyframes at the start of the window up to the last one on ground
+// that was mapped on an earlier visit. They share their points with the older
+// map and have its scale: rescaling them alone would tear the two apart.
+//
+// Driving on, the first keyframes of a window also share points with the ones
+// just before it. An earlier visit therefore has to be half a window older.
+size_t KeyFramesOnOlderMap(const vector<KeyFrame*>& vpKFs)
+{
+    const long unsigned int firstId = vpKFs.front()->mnId;
+    const long unsigned int halfWindow = vpKFs.size() / 2;
+
+    for(size_t i = vpKFs.size(); i > 0; --i)
+    {
+        KeyFrame* pKF = vpKFs[i - 1];
+        if(firstId == 0 || pKF->mnId < halfWindow)
+            break;
+
+        const long unsigned int lastOlderId = min(firstId - 1, pKF->mnId - halfWindow);
+        if(OlderMapShare(pKF, lastOlderId) > kMaxOlderMapShare)
+            return i;
+    }
+    return 0;
 }
 
 // Saves the window for project/apps/windowed_ba_offline.
@@ -200,7 +212,7 @@ struct LocalMapping::WindowedBAJob
 
     double timestamp = 0.0; // newest keyframe of the window
     float initTime = 0.f;   // mTinit at the start
-    double olderMapShare = 0.0;
+    size_t numCutKFs = 0; // left out, on ground mapped before
     double solveMs = 0.0;
 
     // The solver overwrites the keyframes and points of the window. Local
@@ -263,13 +275,19 @@ void LocalMapping::StartWindowedBA()
     mfNextWindowedBA = mTinit + mpTracker->WindowedBAInterval();
 
     const bool bWindowOnly = mpTracker->WindowedBAMode() == Tracking::WINDOWED_BA_APPLY_WINDOW;
-    pJob->olderMapShare = OlderMapShare(window);
-    if(bWindowOnly && pJob->olderMapShare > kMaxOlderMapShare)
+    const size_t numOnOlderMap = bWindowOnly ? KeyFramesOnOlderMap(window.vpKFs) : 0;
+    if(numOnOlderMap > window.vpKFs.size() / 2)
     {
         cout << "[IMU WINDOW BA] t=" << mpCurrentKeyFrame->mTimeStamp
-             << " older_map_share=" << pJob->olderMapShare
+             << " KFs_on_older_map=" << numOnOlderMap
              << " -> not started, window is tied to the older map" << endl;
         return;
+    }
+    if(numOnOlderMap > 1)
+    {
+        // The last one stays, as the fixed first keyframe of the window.
+        pJob->numCutKFs = numOnOlderMap - 1;
+        window.vpKFs.erase(window.vpKFs.begin(), window.vpKFs.begin() + pJob->numCutKFs);
     }
 
     AddWindowKeyFrames(window);
@@ -364,7 +382,7 @@ void LocalMapping::FinishWindowedBA()
          << " ba=[" << window.keyFrames.back().accBias.transpose() << "]"
          << " cost=" << result.initialCost << "->" << result.finalCost
          << " ms=" << pJob->solveMs
-         << " older_map_share=" << pJob->olderMapShare
+         << " cut_KFs=" << pJob->numCutKFs
          << " finished_t=" << mpCurrentKeyFrame->mTimeStamp
          << " newer_KFs=" << vpNewerKFs.size()
          << " apply_ms=" << chrono::duration<double, milli>(t1 - t0).count()
