@@ -3,6 +3,11 @@
 // result. The scale correction goes to the whole map or, in mode
 // WINDOWED_BA_APPLY_WINDOW, only to the window: the scale of a monocular map
 // drifts, so a factor measured on the newest part is wrong for older parts.
+//
+// The solver takes about a second. It runs in its own thread on copies, so that
+// Local Mapping goes on creating points. By the time it is done, local BA has
+// moved the window a little and new keyframes have followed it. The result is
+// therefore applied as a change relative to the copied state.
 
 #include "LocalMapping.h"
 
@@ -10,8 +15,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <map>
+#include <memory>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "Atlas.h"
@@ -63,47 +71,60 @@ vector<KeyFrame*> NewestKeyFrames(KeyFrame* pNewestKF, size_t maxKeyFrames)
     return vpKFs;
 }
 
-void WriteWindow(const Window& window)
+Sophus::SE3f CameraFromWorld(const WindowedBAKeyFrame& keyFrame)
 {
-    map<KeyFrame*, Sophus::SE3f> previousTcw;
-    for(size_t i = 0; i < window.vpKFs.size(); ++i)
+    const Eigen::Quaternionf qcw(keyFrame.pose.Rcw[0].cast<float>());
+    return Sophus::SE3f(qcw.normalized(), keyFrame.pose.tcw[0].cast<float>());
+}
+
+// Moves a keyframe by the change the BA made to a keyframe of the window: the
+// same keyframe or, for keyframes newer than the window, its last one. Returns
+// the motion, from the old to the new world position.
+Sophus::SE3f CorrectKeyFrame(KeyFrame* pKF, const WindowedBAKeyFrame& before, const WindowedBAKeyFrame& after)
+{
+    const Sophus::SE3f motion = CameraFromWorld(after).inverse() * CameraFromWorld(before);
+    pKF->SetPose(pKF->GetPose() * motion.inverse());
+
+    const Eigen::Vector3f velocityChange = pKF->GetVelocity() - before.velocity.cast<float>();
+    pKF->SetVelocity(after.velocity.cast<float>() + motion.rotationMatrix() * velocityChange);
+
+    const Eigen::Vector3f gyroChange = (after.gyroBias - before.gyroBias).cast<float>();
+    const Eigen::Vector3f gyroBias = pKF->GetGyroBias() + gyroChange;
+    const Eigen::Vector3f accBias = pKF->GetAccBias() + (after.accBias - before.accBias).cast<float>();
+    pKF->SetNewBias(IMU::Bias(accBias.x(), accBias.y(), accBias.z(), gyroBias.x(), gyroBias.y(), gyroBias.z()));
+
+    // As in upstream, only a large gyroscope change needs the IMU
+    // measurements to be integrated again.
+    if(gyroChange.norm() > 0.01f && pKF->mpImuPreintegrated)
+        pKF->mpImuPreintegrated->Reintegrate();
+
+    return motion;
+}
+
+// The same convention as Map::ApplyScaledRotation: x_new = Tyw * (scale * x).
+void TransformKeyFrame(KeyFrame* pKF, const Sophus::SE3f& Tyw, float scale)
+{
+    Sophus::SE3f Twc = pKF->GetPoseInverse();
+    Twc.translation() *= scale;
+    pKF->SetPose((Tyw * Twc).inverse());
+    pKF->SetVelocity(scale * (Tyw.rotationMatrix() * pKF->GetVelocity()));
+}
+
+// Collects the keyframes added after the window, oldest first. Returns false if
+// the newest keyframe is not connected to the window any more.
+bool KeyFramesAfterWindow(const Window& window, KeyFrame* pNewestKF, vector<KeyFrame*>& vpNewerKFs)
+{
+    const set<KeyFrame*> sWindow(window.vpKFs.begin(), window.vpKFs.end());
+    for(KeyFrame* pKF = pNewestKF; pKF; pKF = pKF->mPrevKF)
     {
-        KeyFrame* pKF = window.vpKFs[i];
-        const WindowedBAKeyFrame& keyFrame = window.keyFrames[i];
-        previousTcw[pKF] = pKF->GetPose();
-
-        const Eigen::Quaternionf qcw(keyFrame.pose.Rcw[0].cast<float>());
-        pKF->SetPose(Sophus::SE3f(qcw.normalized(), keyFrame.pose.tcw[0].cast<float>()));
-        pKF->SetVelocity(keyFrame.velocity.cast<float>());
-
-        // As in upstream, only a large gyroscope change needs the IMU
-        // measurements to be integrated again.
-        const Eigen::Vector3f gyroChange = pKF->GetGyroBias() - keyFrame.gyroBias.cast<float>();
-        pKF->SetNewBias(IMU::Bias(keyFrame.accBias.x(), keyFrame.accBias.y(), keyFrame.accBias.z(),
-                                  keyFrame.gyroBias.x(), keyFrame.gyroBias.y(), keyFrame.gyroBias.z()));
-        if(gyroChange.norm() > 0.01f && pKF->mpImuPreintegrated)
-            pKF->mpImuPreintegrated->Reintegrate();
-    }
-
-    set<MapPoint*> sOptimized;
-    for(size_t i = 0; i < window.vpMPs.size(); ++i)
-    {
-        sOptimized.insert(window.vpMPs[i]);
-        if(!window.vpMPs[i]->isBad())
-            window.vpMPs[i]->SetWorldPos(window.points[i].cast<float>());
-    }
-
-    // Points left out of the optimization move with their reference keyframe.
-    for(KeyFrame* pKF : window.vpKFs)
-    {
-        const Sophus::SE3f correction = pKF->GetPoseInverse() * previousTcw[pKF];
-        for(MapPoint* pMP : pKF->GetMapPointMatches())
+        if(sWindow.count(pKF))
         {
-            if(!pMP || pMP->isBad() || pMP->GetReferenceKeyFrame() != pKF || sOptimized.count(pMP))
-                continue;
-            pMP->SetWorldPos(correction * pMP->GetWorldPos());
+            reverse(vpNewerKFs.begin(), vpNewerKFs.end());
+            return true;
         }
+        vpNewerKFs.push_back(pKF);
     }
+    return false;
 }
 
 // Share of the points seen by the newer half of the window that keyframes from
@@ -141,42 +162,6 @@ double OlderMapShare(const Window& window)
     return static_cast<double>(seenBefore) / sPoints.size();
 }
 
-// Rescales the given keyframes and their points about the camera center of the
-// first keyframe, which stays where it is. Keyframes hold camera and points in
-// the map frame, whose z axis is vertical, so no rotation is needed.
-void ScaleAboutFirstKeyFrame(const vector<KeyFrame*>& vpKFs, const vector<MapPoint*>& vpWindowMPs, float scale)
-{
-    const Eigen::Vector3f center = vpKFs.front()->GetCameraCenter();
-    const set<KeyFrame*> sKFs(vpKFs.begin(), vpKFs.end());
-
-    // The optimized points, and the others that belong to these keyframes.
-    set<MapPoint*> sPoints(vpWindowMPs.begin(), vpWindowMPs.end());
-    for(KeyFrame* pKF : vpKFs)
-    {
-        for(MapPoint* pMP : pKF->GetMapPointMatches())
-        {
-            if(pMP && sKFs.count(pMP->GetReferenceKeyFrame()))
-                sPoints.insert(pMP);
-        }
-    }
-
-    for(KeyFrame* pKF : vpKFs)
-    {
-        Sophus::SE3f Twc = pKF->GetPoseInverse();
-        Twc.translation() = center + scale * (Twc.translation() - center);
-        pKF->SetPose(Twc.inverse());
-        pKF->SetVelocity(scale * pKF->GetVelocity());
-    }
-
-    for(MapPoint* pMP : sPoints)
-    {
-        if(pMP->isBad())
-            continue;
-        pMP->SetWorldPos(center + scale * (pMP->GetWorldPos() - center));
-        pMP->UpdateNormalAndDepth();
-    }
-}
-
 // Saves the window for project/apps/windowed_ba_offline.
 void ExportWindow(const Window& window, const string& directory)
 {
@@ -206,10 +191,61 @@ double AngleDegrees(const Eigen::Matrix3d& rotation)
 
 } // namespace
 
+// A BA running in its own thread.
+struct LocalMapping::WindowedBAJob
+{
+    Map* pMap = nullptr;
+    int bigChangeIdx = 0;     // of pMap at the start; loop closures increase it
+    bool bMapChanged = false; // set by DiscardWindowedBA
+
+    double timestamp = 0.0; // newest keyframe of the window
+    float initTime = 0.f;   // mTinit at the start
+    double olderMapShare = 0.0;
+    double solveMs = 0.0;
+
+    // The solver overwrites the keyframes and points of the window. Local
+    // Mapping may merge or reintegrate the IMU measurements of the map
+    // meanwhile, so the window has its own.
+    Window window;
+    vector<WindowedBAKeyFrame> previousKeyFrames;
+    vector<Eigen::Vector3d> previousPoints;
+    vector<unique_ptr<IMU::Preintegrated>> preintegrations;
+
+    // Declared last, so destroyed first: the destructor waits for the solver,
+    // which uses the members above.
+    future<WindowedBAResult> result;
+
+    bool IsFinished() const
+    {
+        return result.wait_for(chrono::seconds(0)) == future_status::ready;
+    }
+};
+
 void LocalMapping::WindowedInertialRefinement()
 {
-    const int mode = mpTracker->WindowedBAMode();
-    if(mode == Tracking::WINDOWED_BA_OFF || mTinit < mfNextWindowedBA)
+    if(mpTracker->WindowedBAMode() == Tracking::WINDOWED_BA_OFF)
+        return;
+
+    if(!mpWindowedBAJob)
+        StartWindowedBA();
+    else if(mpWindowedBAJob->IsFinished())
+        FinishWindowedBA();
+}
+
+void LocalMapping::DiscardWindowedBA()
+{
+    if(mpWindowedBAJob)
+        mpWindowedBAJob->bMapChanged = true;
+}
+
+void LocalMapping::WaitForWindowedBA()
+{
+    mpWindowedBAJob.reset();
+}
+
+void LocalMapping::StartWindowedBA()
+{
+    if(mTinit < mfNextWindowedBA)
         return;
 
     Map* pMap = mpCurrentKeyFrame->GetMap();
@@ -218,51 +254,105 @@ void LocalMapping::WindowedInertialRefinement()
     if(!IsTrackingMap(pMap) || mpTracker->mState != Tracking::OK)
         return;
 
-    const chrono::steady_clock::time_point t0 = chrono::steady_clock::now();
-
-    Window window;
+    shared_ptr<WindowedBAJob> pJob = make_shared<WindowedBAJob>();
+    Window& window = pJob->window;
     window.vpKFs = NewestKeyFrames(mpCurrentKeyFrame, mpTracker->WindowedBAKeyFrames());
     if(window.vpKFs.size() < kMinKeyFrames)
         return;
+
+    mfNextWindowedBA = mTinit + mpTracker->WindowedBAInterval();
+
+    const bool bWindowOnly = mpTracker->WindowedBAMode() == Tracking::WINDOWED_BA_APPLY_WINDOW;
+    pJob->olderMapShare = OlderMapShare(window);
+    if(bWindowOnly && pJob->olderMapShare > kMaxOlderMapShare)
+    {
+        cout << "[IMU WINDOW BA] t=" << mpCurrentKeyFrame->mTimeStamp
+             << " older_map_share=" << pJob->olderMapShare
+             << " -> not started, window is tied to the older map" << endl;
+        return;
+    }
+
     AddWindowKeyFrames(window);
     AddWindowPoints(window);
     if(!mpTracker->WindowedBAExportDirectory().empty())
         ExportWindow(window, mpTracker->WindowedBAExportDirectory());
 
-    WindowedBAOptions options;
+    for(WindowedBAKeyFrame& keyFrame : window.keyFrames)
+    {
+        if(!keyFrame.fromPrevious)
+            continue;
+        pJob->preintegrations.emplace_back(new IMU::Preintegrated(keyFrame.fromPrevious));
+        keyFrame.fromPrevious = pJob->preintegrations.back().get();
+    }
+    pJob->previousKeyFrames = window.keyFrames;
+    pJob->previousPoints = window.points;
+
+    pJob->pMap = pMap;
+    pJob->bigChangeIdx = pMap->GetLastBigChangeIdx();
+    pJob->timestamp = mpCurrentKeyFrame->mTimeStamp;
+    pJob->initTime = mTinit;
+
     // A window with its own gravity direction could not be joined to the rest
     // of the map, so the window-only correction always holds gravity.
-    const bool bWindowOnly = mode == Tracking::WINDOWED_BA_APPLY_WINDOW;
+    WindowedBAOptions options;
     options.fixGravity = mpTracker->WindowedBAFixGravity() || bWindowOnly;
-    const WindowedBAResult result =
-        SolveWindowedInertialBA(window.keyFrames, window.points, window.observations, options);
 
-    const double olderMapShare = OlderMapShare(window);
+    WindowedBAJob* pRunningJob = pJob.get(); // outlives the thread, see WindowedBAJob::result
+    pJob->result = async(launch::async, [pRunningJob, options]()
+    {
+        const chrono::steady_clock::time_point t0 = chrono::steady_clock::now();
+        Window& window = pRunningJob->window;
+        const WindowedBAResult result =
+            SolveWindowedInertialBA(window.keyFrames, window.points, window.observations, options);
+        const chrono::steady_clock::time_point t1 = chrono::steady_clock::now();
+        pRunningJob->solveMs = chrono::duration<double, milli>(t1 - t0).count();
+        return result;
+    });
+    mpWindowedBAJob = pJob;
+}
 
-    const chrono::steady_clock::time_point t1 = chrono::steady_clock::now();
+void LocalMapping::FinishWindowedBA()
+{
+    const shared_ptr<WindowedBAJob> pJob = move(mpWindowedBAJob);
+    mpWindowedBAJob.reset();
+
+    const WindowedBAResult result = pJob->result.get();
+    const Window& window = pJob->window;
+    Map* pMap = pJob->pMap;
 
     // Tracking holds this mutex while it processes a frame, so it can neither
     // use the map nor insert keyframes until the correction is complete.
     unique_lock<mutex> lock(pMap->mMutexMapUpdate);
+    const chrono::steady_clock::time_point t0 = chrono::steady_clock::now();
 
+    vector<KeyFrame*> vpNewerKFs;
     const bool bInterrupted = RefinementInterrupted(pMap);
+    const bool bSameMap = !pJob->bMapChanged && mpCurrentKeyFrame->GetMap() == pMap &&
+                          pMap->GetLastBigChangeIdx() == pJob->bigChangeIdx &&
+                          KeyFramesAfterWindow(window, mpCurrentKeyFrame, vpNewerKFs);
     const bool bValid = result.valid && result.finalCost <= result.initialCost &&
                         result.scale > kMinScale && result.scale < kMaxScale;
-    const bool bTied = bWindowOnly && olderMapShare > kMaxOlderMapShare;
-    const bool bApply = mode != Tracking::WINDOWED_BA_LOG && bValid && !bInterrupted && !bTied;
+
+    const int mode = mpTracker->WindowedBAMode();
+    const bool bWindowOnly = mode == Tracking::WINDOWED_BA_APPLY_WINDOW;
+    const bool bApply = mode != Tracking::WINDOWED_BA_LOG && bValid && bSameMap && !bInterrupted;
 
     string outcome = "log only";
-    if(bInterrupted)
+    if(!bSameMap)
+        outcome = "discarded, the map changed meanwhile";
+    else if(bInterrupted)
         outcome = "interrupted";
     else if(!bValid)
         outcome = "invalid";
-    else if(bTied)
-        outcome = "not applied, window is tied to the older map";
     else if(bApply)
         outcome = bWindowOnly ? "apply to window" : "apply";
 
-    cout << "[IMU WINDOW BA] t=" << mpCurrentKeyFrame->mTimeStamp
-         << " mTinit=" << mTinit
+    if(bApply)
+        ApplyWindowedBA(*pJob, result, vpNewerKFs);
+    const chrono::steady_clock::time_point t1 = chrono::steady_clock::now();
+
+    cout << "[IMU WINDOW BA] t=" << pJob->timestamp
+         << " mTinit=" << pJob->initTime
          << " KFs=" << window.vpKFs.size()
          << " span=" << window.vpKFs.back()->mTimeStamp - window.vpKFs.front()->mTimeStamp
          << " points=" << window.points.size()
@@ -273,52 +363,111 @@ void LocalMapping::WindowedInertialRefinement()
          << " gravity_deg=" << AngleDegrees(result.Rwg)
          << " ba=[" << window.keyFrames.back().accBias.transpose() << "]"
          << " cost=" << result.initialCost << "->" << result.finalCost
-         << " ms=" << chrono::duration<double, milli>(t1 - t0).count()
-         << " older_map_share=" << olderMapShare
+         << " ms=" << pJob->solveMs
+         << " older_map_share=" << pJob->olderMapShare
+         << " finished_t=" << mpCurrentKeyFrame->mTimeStamp
+         << " newer_KFs=" << vpNewerKFs.size()
+         << " apply_ms=" << chrono::duration<double, milli>(t1 - t0).count()
          << " -> " << outcome << endl;
 
     // An interrupted refinement is tried again at the next keyframe.
-    if(!bInterrupted)
-        mfNextWindowedBA = mTinit + mpTracker->WindowedBAInterval();
-    if(!bApply)
-        return;
+    if(bSameMap && bInterrupted)
+        mfNextWindowedBA = mTinit;
+}
 
-    // 1. The window, in the visual frame. Its first keyframe is unchanged, so
-    //    the older part of the map stays attached to it.
-    KeyFrame* pLastKF = window.vpKFs.back();
-    const Sophus::SE3f previousTwc = pLastKF->GetPoseInverse();
-    WriteWindow(window);
+void LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAResult& result,
+                                   const vector<KeyFrame*>& vpNewerKFs)
+{
+    const Window& window = job.window;
+    const bool bWindowOnly = mpTracker->WindowedBAMode() == Tracking::WINDOWED_BA_APPLY_WINDOW;
 
-    // 2. Keyframes queued meanwhile move rigidly with the newest one.
-    const Sophus::SE3f correction = previousTwc * pLastKF->GetPose(); // new world to old world
-    vector<KeyFrame*> vpCorrectedKFs = window.vpKFs;
-    while(CheckNewKeyFramesOfMap(pMap))
+    // Keyframes waiting for Local Mapping follow the window as well. They stay
+    // in the queue and are processed as usual afterwards.
+    vector<KeyFrame*> vpQueuedKFs;
     {
-        ProcessNewKeyFrame();
-        mpCurrentKeyFrame->SetPose(mpCurrentKeyFrame->GetPose() * correction);
-        mpCurrentKeyFrame->SetVelocity(correction.rotationMatrix().transpose() * mpCurrentKeyFrame->GetVelocity());
-        mpCurrentKeyFrame->SetNewBias(pLastKF->GetImuBias());
-        if(mpCurrentKeyFrame->mpImuPreintegrated)
-            mpCurrentKeyFrame->mpImuPreintegrated->Reintegrate();
-        vpCorrectedKFs.push_back(mpCurrentKeyFrame);
+        unique_lock<mutex> lock(mMutexNewKFs);
+        for(KeyFrame* pKF : mlNewKeyFrames)
+        {
+            if(pKF->GetMap() == job.pMap)
+                vpQueuedKFs.push_back(pKF);
+        }
     }
 
-    // 3. From the visual to the metric scale: either the window and the newer
-    //    keyframes, or the whole map, which also turns to the new gravity.
+    // 1. The change of shape, still at the scale of the map. The first keyframe
+    //    of the window is fixed in the BA, so the older part of the map stays
+    //    attached to it.
+    map<KeyFrame*, Sophus::SE3f> motions;
+    for(size_t i = 0; i < window.vpKFs.size(); ++i)
+    {
+        KeyFrame* pKF = window.vpKFs[i];
+        if(!pKF->isBad()) // culled meanwhile
+            motions[pKF] = CorrectKeyFrame(pKF, job.previousKeyFrames[i], window.keyFrames[i]);
+    }
+
+    vector<KeyFrame*> vpFollowingKFs = vpNewerKFs;
+    vpFollowingKFs.insert(vpFollowingKFs.end(), vpQueuedKFs.begin(), vpQueuedKFs.end());
+    for(KeyFrame* pKF : vpFollowingKFs)
+        motions[pKF] = CorrectKeyFrame(pKF, job.previousKeyFrames.back(), window.keyFrames.back());
+
+    set<MapPoint*> sPoints;
+    for(size_t i = 0; i < window.vpMPs.size(); ++i)
+    {
+        MapPoint* pMP = window.vpMPs[i];
+        if(pMP->isBad())
+            continue;
+        const Eigen::Vector3d change = window.points[i] - job.previousPoints[i];
+        pMP->SetWorldPos(pMP->GetWorldPos() + change.cast<float>());
+        sPoints.insert(pMP);
+    }
+
+    // Points that were not optimized move with their reference keyframe.
+    for(const auto& entry : motions)
+    {
+        for(MapPoint* pMP : entry.first->GetMapPointMatches())
+        {
+            if(!pMP || pMP->isBad() || sPoints.count(pMP))
+                continue;
+            const auto reference = motions.find(pMP->GetReferenceKeyFrame());
+            if(reference == motions.end())
+                continue;
+            pMP->SetWorldPos(reference->second * pMP->GetWorldPos());
+            sPoints.insert(pMP);
+        }
+    }
+
+    // 2. From the visual to the metric scale.
+    const float scale = result.scale;
+    KeyFrame* pNewestKF = vpQueuedKFs.empty() ? mpCurrentKeyFrame : vpQueuedKFs.back();
     if(bWindowOnly)
     {
-        ScaleAboutFirstKeyFrame(vpCorrectedKFs, window.vpMPs, result.scale);
-        const set<KeyFrame*> sCorrectedKFs(vpCorrectedKFs.begin(), vpCorrectedKFs.end());
-        mpTracker->UpdateFrameIMU(result.scale, mpCurrentKeyFrame->GetImuBias(), mpCurrentKeyFrame, &sCorrectedKFs);
+        // The window and all that follows it, about its first camera center.
+        const Eigen::Vector3f center = CameraFromWorld(window.keyFrames.front()).inverse().translation();
+        const Sophus::SE3f Tyw(Eigen::Matrix3f::Identity(), (1.f - scale) * center);
+
+        set<KeyFrame*> sCorrectedKFs;
+        for(const auto& entry : motions)
+        {
+            TransformKeyFrame(entry.first, Tyw, scale);
+            sCorrectedKFs.insert(entry.first);
+        }
+        for(MapPoint* pMP : sPoints)
+        {
+            pMP->SetWorldPos(Tyw * Eigen::Vector3f(scale * pMP->GetWorldPos()));
+            pMP->UpdateNormalAndDepth();
+        }
+        mpTracker->UpdateFrameIMU(scale, pNewestKF->GetImuBias(), pNewestKF, &sCorrectedKFs);
     }
     else
     {
+        // The whole map, which also turns to the estimated gravity.
         const Sophus::SE3f Tgw(result.Rwg.cast<float>().transpose(), Eigen::Vector3f::Zero());
-        pMap->ApplyScaledRotation(Tgw, result.scale, true);
-        mpTracker->UpdateFrameIMU(result.scale, mpCurrentKeyFrame->GetImuBias(), mpCurrentKeyFrame);
+        job.pMap->ApplyScaledRotation(Tgw, scale, true);
+        for(KeyFrame* pKF : vpQueuedKFs)
+            TransformKeyFrame(pKF, Tgw, scale);
+        mpTracker->UpdateFrameIMU(scale, pNewestKF->GetImuBias(), pNewestKF);
     }
 
-    pMap->IncreaseChangeIndex();
+    job.pMap->IncreaseChangeIndex();
 }
 
 } // namespace ORB_SLAM3

@@ -344,6 +344,7 @@ void LocalMapping::Run()
         usleep(3000);
     }
 
+    WaitForWindowedBA();
     SetFinish();
 }
 
@@ -1425,6 +1426,8 @@ void LocalMapping::InitializeIMU(float priorG, float priorA, bool bFIBA)
     if (mbResetRequested)
         return;
 
+    DiscardWindowedBA();
+
     // Project fix: everything below works on the map of the keyframe that
     // triggered the initialization. Tracking may create a new map while the
     // optimizations run (upstream looked up mpAtlas->GetCurrentMap() at each
@@ -2025,6 +2028,8 @@ void LocalMapping::ScaleRefinement()
     if (mbResetRequested)
         return;
 
+    DiscardWindowedBA();
+
     // Retrieve all keyframes in temporal order
     list<KeyFrame*> lpKF;
     KeyFrame* pKF = mpCurrentKeyFrame;
@@ -2111,6 +2116,8 @@ void LocalMapping::LifetimeRefinement()
         return;
     if(!IsTrackingMap(pMap) || mpTracker->mState != Tracking::OK)
         return;
+
+    DiscardWindowedBA();
 
     const bool bJoint = mode == Tracking::LIFETIME_REFINEMENT_JOINT;
     const vector<KeyFrame*> vpKFs = pMap->GetAllKeyFrames();

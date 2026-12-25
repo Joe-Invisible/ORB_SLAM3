@@ -82,6 +82,7 @@ void LocalMapping::RollBackImuIfRequested()
             return;
         pMap = mpMapToRollBack;
     }
+    DiscardWindowedBA();
 
     int numKeyFrames = 0;
     {

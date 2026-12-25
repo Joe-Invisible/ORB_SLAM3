@@ -27,7 +27,9 @@
 #include "KeyFrameDatabase.h"
 #include "Settings.h"
 
+#include <memory>
 #include <mutex>
+#include <vector>
 
 
 namespace ORB_SLAM3
@@ -37,6 +39,7 @@ class System;
 class Tracking;
 class LoopClosing;
 class Atlas;
+struct WindowedBAResult;
 
 class LocalMapping
 {
@@ -240,7 +243,28 @@ protected:
     // keyframes with free poses and explicit scale, repeated for as long as
     // the map lives. Starts one interval after the first inertial BA
     // (VIBA 1). Defined in project/inertial/WindowedInertialRefinement.cc.
+    //
+    // Called at every keyframe: starts the solver in its own thread when it is
+    // due, and applies the result at the first keyframe after it is done.
     void WindowedInertialRefinement();
+
+    struct WindowedBAJob;
+    std::shared_ptr<WindowedBAJob> mpWindowedBAJob; // null = none running
+
+    void StartWindowedBA();
+    void FinishWindowedBA();
+
+    // vpNewerKFs: the keyframes added since the start. Call with the update
+    // mutex of the job's map held.
+    void ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAResult& result,
+                         const std::vector<KeyFrame*>& vpNewerKFs);
+
+    // To be called before Local Mapping changes the whole map: the result of a
+    // running BA then no longer fits and is not applied.
+    void DiscardWindowedBA();
+
+    // Waits for a running BA and drops its result.
+    void WaitForWindowedBA();
 
     // mTinit at which the next windowed BA is due.
     float mfNextWindowedBA = 0.f;
