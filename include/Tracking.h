@@ -168,6 +168,7 @@ public:
     int WindowedBAKeyFrames() const { return mnWindowedBAKeyFrames; }
     float WindowedBAInterval() const { return mfWindowedBAInterval; }
     bool WindowedBAFixGravity() const { return mbWindowedBAFixGravity; }
+    int WindowedBAUpdateKeyFrames() const { return mnWindowedBAUpdateKeyFrames; }
 
     // Project option (IMU.KeepMapOnEarlyLoss): when tracking fails before the
     // second inertial BA, keep a map of at least kMinKeyFramesToKeep
@@ -466,6 +467,9 @@ protected:
     float mfWindowedBAInterval = 5.f;
     // Hold gravity at the map's direction in every window (IMU.WindowedBAFixGravity).
     bool mbWindowedBAFixGravity = false;
+    // Newest keyframes of a window that take its result in the window-only
+    // mode, 0 = all of them (IMU.WindowedBAUpdateKeyFrames).
+    int mnWindowedBAUpdateKeyFrames = 0;
     std::string msWindowedBAExportDirectory; // empty = no export
 
     // Project option: see KeepMapOnEarlyLoss(). A rollback decided while the

@@ -526,6 +526,13 @@ namespace ORB_SLAM3 {
         if(found){
             windowedBAFixGravity_ = readParameter<int>(fSettings,"IMU.WindowedBAFixGravity",found,false) != 0;
         }
+        // Window-only mode: number of newest keyframes that take the result of
+        // a window; the older ones keep theirs (default 0 = the whole window).
+        windowedBAUpdateKeyFrames_ = 0;
+        readParameter<int>(fSettings,"IMU.WindowedBAUpdateKeyFrames",found,false);
+        if(found){
+            windowedBAUpdateKeyFrames_ = readParameter<int>(fSettings,"IMU.WindowedBAUpdateKeyFrames",found,false);
+        }
         // 1 = keep the map when tracking fails before the second inertial BA,
         // undo its IMU initialization and relocalize (default 0 = upstream reset).
         keepMapOnEarlyLoss_ = false;
@@ -816,6 +823,9 @@ namespace ORB_SLAM3 {
                        << ", " << settings.windowedBAKeyFrames_ << " keyframes, every "
                        << settings.windowedBAInterval_ << " s"
                        << (settings.windowedBAFixGravity_ ? ", gravity fixed" : "") << endl;
+            if(settings.windowedBAUpdateKeyFrames_ > 0)
+                output << "\t-Windowed BA result goes to the newest " << settings.windowedBAUpdateKeyFrames_
+                       << " keyframes" << endl;
         }
 
         if(settings.sensor_ == System::RGBD || settings.sensor_ == System::IMU_RGBD){

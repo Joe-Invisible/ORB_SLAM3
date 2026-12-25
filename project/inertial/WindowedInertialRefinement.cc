@@ -4,6 +4,11 @@
 // WINDOWED_BA_APPLY_WINDOW, only to the window: the scale of a monocular map
 // drifts, so a factor measured on the newest part is wrong for older parts.
 //
+// The scale drifts within a window, too. Its single factor is right for the
+// middle, while the old end stays too large if the map shrinks along the way.
+// With IMU.WindowedBAUpdateKeyFrames, only the newest keyframes take the result
+// and the older ones keep what they got when they were in the middle.
+//
 // The solver takes about a second. It runs in its own thread on copies, so that
 // Local Mapping goes on creating points. By the time it is done, local BA has
 // moved the window a little and new keyframes have followed it. The result is
@@ -196,6 +201,38 @@ void ExportWindow(const Window& window, const string& directory)
     }
 }
 
+// Index of the first keyframe of the window that takes the result, if only the
+// newest numUpdated keyframes should (0 = all). A keyframe that has not been
+// part of a windowed BA before always takes it.
+size_t FirstUpdatedKeyFrame(const vector<KeyFrame*>& vpKFs, int numUpdated, double lastRefinedTime)
+{
+    if(numUpdated <= 0 || vpKFs.size() <= static_cast<size_t>(numUpdated))
+        return 0;
+
+    size_t first = vpKFs.size() - numUpdated;
+    while(first > 0 && vpKFs[first - 1]->mTimeStamp > lastRefinedTime)
+        --first;
+    return first;
+}
+
+// The rotation about the vertical (z) axis closest to the given rotation.
+Eigen::Matrix3f YawRotation(const Eigen::Matrix3f& rotation)
+{
+    const float yaw = atan2(rotation(1, 0) - rotation(0, 1), rotation(0, 0) + rotation(1, 1));
+    return Eigen::AngleAxisf(yaw, Eigen::Vector3f::UnitZ()).toRotationMatrix();
+}
+
+// The motion that joins the new result, once scaled, to the keyframe that
+// stands at `kept` in the map and at `corrected` in the result: the same
+// position and heading. Pitch and roll come from the result, because the BA
+// measures them against gravity.
+Sophus::SE3f JoinMotion(const Sophus::SE3f& kept, const Sophus::SE3f& corrected, float scale)
+{
+    const Eigen::Matrix3f rotation = YawRotation(kept.rotationMatrix() * corrected.rotationMatrix().transpose());
+    return Sophus::SE3f(Eigen::Quaternionf(rotation).normalized(),
+                        kept.translation() - scale * (rotation * corrected.translation()));
+}
+
 double AngleDegrees(const Eigen::Matrix3d& rotation)
 {
     return Eigen::AngleAxisd(rotation).angle() * 180.0 / M_PI;
@@ -365,8 +402,9 @@ void LocalMapping::FinishWindowedBA()
     else if(bApply)
         outcome = bWindowOnly ? "apply to window" : "apply";
 
+    size_t numKeptKFs = 0;
     if(bApply)
-        ApplyWindowedBA(*pJob, result, vpNewerKFs);
+        numKeptKFs = ApplyWindowedBA(*pJob, result, vpNewerKFs);
     const chrono::steady_clock::time_point t1 = chrono::steady_clock::now();
 
     cout << "[IMU WINDOW BA] t=" << pJob->timestamp
@@ -383,6 +421,7 @@ void LocalMapping::FinishWindowedBA()
          << " cost=" << result.initialCost << "->" << result.finalCost
          << " ms=" << pJob->solveMs
          << " cut_KFs=" << pJob->numCutKFs
+         << " kept_KFs=" << numKeptKFs
          << " finished_t=" << mpCurrentKeyFrame->mTimeStamp
          << " newer_KFs=" << vpNewerKFs.size()
          << " apply_ms=" << chrono::duration<double, milli>(t1 - t0).count()
@@ -393,8 +432,8 @@ void LocalMapping::FinishWindowedBA()
         mfNextWindowedBA = mTinit;
 }
 
-void LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAResult& result,
-                                   const vector<KeyFrame*>& vpNewerKFs)
+size_t LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAResult& result,
+                                     const vector<KeyFrame*>& vpNewerKFs)
 {
     const Window& window = job.window;
     const bool bWindowOnly = mpTracker->WindowedBAMode() == Tracking::WINDOWED_BA_APPLY_WINDOW;
@@ -411,11 +450,22 @@ void LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBARes
         }
     }
 
+    // The keyframes before the first updated one stay where they are. The rest
+    // is joined to that keyframe.
+    size_t firstUpdated = 0;
+    if(bWindowOnly)
+        firstUpdated = FirstUpdatedKeyFrame(window.vpKFs, mpTracker->WindowedBAUpdateKeyFrames(),
+                                            mdLastWindowedBAKeyFrame);
+    while(firstUpdated > 0 && firstUpdated + 1 < window.vpKFs.size() && window.vpKFs[firstUpdated]->isBad())
+        ++firstUpdated; // culled meanwhile
+    KeyFrame* pJoinKF = window.vpKFs[firstUpdated];
+    const Sophus::SE3f keptJoinPose = pJoinKF->GetPoseInverse();
+
     // 1. The change of shape, still at the scale of the map. The first keyframe
     //    of the window is fixed in the BA, so the older part of the map stays
     //    attached to it.
     map<KeyFrame*, Sophus::SE3f> motions;
-    for(size_t i = 0; i < window.vpKFs.size(); ++i)
+    for(size_t i = firstUpdated; i < window.vpKFs.size(); ++i)
     {
         KeyFrame* pKF = window.vpKFs[i];
         if(!pKF->isBad()) // culled meanwhile
@@ -427,11 +477,19 @@ void LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBARes
     for(KeyFrame* pKF : vpFollowingKFs)
         motions[pKF] = CorrectKeyFrame(pKF, job.previousKeyFrames.back(), window.keyFrames.back());
 
+    // Points that only the keyframes left as they are see stay with them.
+    vector<bool> vbUpdatedPoint(window.vpMPs.size(), false);
+    for(const WindowedBAObservation& observation : window.observations)
+    {
+        if(static_cast<size_t>(observation.keyFrame) >= firstUpdated)
+            vbUpdatedPoint[observation.point] = true;
+    }
+
     set<MapPoint*> sPoints;
     for(size_t i = 0; i < window.vpMPs.size(); ++i)
     {
         MapPoint* pMP = window.vpMPs[i];
-        if(pMP->isBad())
+        if(pMP->isBad() || !vbUpdatedPoint[i])
             continue;
         const Eigen::Vector3d change = window.points[i] - job.previousPoints[i];
         pMP->SetWorldPos(pMP->GetWorldPos() + change.cast<float>());
@@ -458,9 +516,12 @@ void LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBARes
     KeyFrame* pNewestKF = vpQueuedKFs.empty() ? mpCurrentKeyFrame : vpQueuedKFs.back();
     if(bWindowOnly)
     {
-        // The window and all that follows it, about its first camera center.
+        // The window and all that follows it, about its first camera center or
+        // joined to the older keyframes that keep their poses.
         const Eigen::Vector3f center = CameraFromWorld(window.keyFrames.front()).inverse().translation();
-        const Sophus::SE3f Tyw(Eigen::Matrix3f::Identity(), (1.f - scale) * center);
+        const Sophus::SE3f Tyw = firstUpdated == 0
+                                     ? Sophus::SE3f(Eigen::Matrix3f::Identity(), (1.f - scale) * center)
+                                     : JoinMotion(keptJoinPose, pJoinKF->GetPoseInverse(), scale);
 
         set<KeyFrame*> sCorrectedKFs;
         for(const auto& entry : motions)
@@ -485,7 +546,9 @@ void LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBARes
         mpTracker->UpdateFrameIMU(scale, pNewestKF->GetImuBias(), pNewestKF);
     }
 
+    mdLastWindowedBAKeyFrame = job.timestamp;
     job.pMap->IncreaseChangeIndex();
+    return firstUpdated;
 }
 
 } // namespace ORB_SLAM3

@@ -628,6 +628,7 @@ void Tracking::newParameterLoader(Settings *settings) {
     mnWindowedBAKeyFrames = settings->windowedBAKeyFrames();
     mfWindowedBAInterval = settings->windowedBAInterval();
     mbWindowedBAFixGravity = settings->windowedBAFixGravity();
+    mnWindowedBAUpdateKeyFrames = settings->windowedBAUpdateKeyFrames();
     mbKeepMapOnEarlyLoss = settings->keepMapOnEarlyLoss();
     if(mbKeepMapOnEarlyLoss)
         cout << "Keep map on early tracking loss: on" << endl;
@@ -1477,6 +1478,9 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
     node = fSettings["IMU.WindowedBAFixGravity"];
     if(!node.empty() && node.isInt())
         mbWindowedBAFixGravity = node.operator int() != 0;
+    node = fSettings["IMU.WindowedBAUpdateKeyFrames"];
+    if(!node.empty() && node.isInt())
+        mnWindowedBAUpdateKeyFrames = node.operator int();
     node = fSettings["IMU.WindowedBAExportDirectory"];
     if(!node.empty() && node.isString())
         msWindowedBAExportDirectory = node.string();

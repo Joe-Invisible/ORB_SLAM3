@@ -255,9 +255,10 @@ protected:
     void FinishWindowedBA();
 
     // vpNewerKFs: the keyframes added since the start. Call with the update
-    // mutex of the job's map held.
-    void ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAResult& result,
-                         const std::vector<KeyFrame*>& vpNewerKFs);
+    // mutex of the job's map held. Returns the number of keyframes at the start
+    // of the window that keep their poses (IMU.WindowedBAUpdateKeyFrames).
+    size_t ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAResult& result,
+                           const std::vector<KeyFrame*>& vpNewerKFs);
 
     // To be called before Local Mapping changes the whole map: the result of a
     // running BA then no longer fits and is not applied.
@@ -268,6 +269,10 @@ protected:
 
     // mTinit at which the next windowed BA is due.
     float mfNextWindowedBA = 0.f;
+
+    // Timestamp of the newest keyframe that has taken the result of a windowed
+    // BA. The keyframes of a new map are always newer.
+    double mdLastWindowedBAKeyFrame = -1.0;
 
     // Project option (IMU.InitScaleGate): the windowed visual-inertial BA on
     // the window of the first IMU initialization, starting from the
