@@ -1140,14 +1140,13 @@ namespace ORB_SLAM3
             offset += nkeypointsLevel;
 
 
-            float scale = mvScaleFactor[level]; //getScale(level, firstLevel, scaleFactor);
             int i = 0;
             for (vector<KeyPoint>::iterator keypoint = keypoints.begin(),
                          keypointEnd = keypoints.end(); keypoint != keypointEnd; ++keypoint){
 
                 // Scale keypoint coordinates
                 if (level != 0){
-                    keypoint->pt *= scale;
+                    keypoint->pt = LevelToImage(keypoint->pt, level);
                 }
 
                 if(keypoint->pt.x >= vLappingArea[0] && keypoint->pt.x <= vLappingArea[1]){
@@ -1165,6 +1164,24 @@ namespace ORB_SLAM3
         }
         //cout << "[ORBextractor]: extracted " << _keypoints.size() << " KeyPoints" << endl;
         return monoIndex;
+    }
+
+    cv::Point2f ORBextractor::LevelToImage(const cv::Point2f &position, int level) const
+    {
+        const cv::Mat &image = mvImagePyramid[0];
+        const cv::Mat &levelImage = mvImagePyramid[level];
+        const float scaleX = (float)image.cols/levelImage.cols;
+        const float scaleY = (float)image.rows/levelImage.rows;
+        return cv::Point2f((position.x+0.5f)*scaleX-0.5f, (position.y+0.5f)*scaleY-0.5f);
+    }
+
+    cv::Point2f ORBextractor::ImageToLevel(const cv::Point2f &position, int level) const
+    {
+        const cv::Mat &image = mvImagePyramid[0];
+        const cv::Mat &levelImage = mvImagePyramid[level];
+        const float scaleX = (float)levelImage.cols/image.cols;
+        const float scaleY = (float)levelImage.rows/image.rows;
+        return cv::Point2f((position.x+0.5f)*scaleX-0.5f, (position.y+0.5f)*scaleY-0.5f);
     }
 
     void ORBextractor::ComputePyramid(cv::Mat image)

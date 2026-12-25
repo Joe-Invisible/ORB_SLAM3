@@ -82,6 +82,15 @@ public:
 
     std::vector<cv::Mat> mvImagePyramid;
 
+    // Position in the full image of a position in the image of a pyramid level,
+    // and back. Differs from a multiplication by the scale factor in two ways:
+    //   - the level sizes are rounded to whole pixels, so the actual ratio
+    //     deviates from the scale factor, differently in x and y;
+    //   - cv::resize aligns the borders of the images, and pixel centers lie
+    //     half a pixel inside.
+    cv::Point2f LevelToImage(const cv::Point2f &position, int level) const;
+    cv::Point2f ImageToLevel(const cv::Point2f &position, int level) const;
+
 protected:
 
     void ComputePyramid(cv::Mat image);

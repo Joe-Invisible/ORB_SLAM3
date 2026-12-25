@@ -904,10 +904,11 @@ void Frame::ComputeStereoMatches()
         {
             // coordinates in image pyramid at keypoint scale
             const float uR0 = mvKeysRight[bestIdxR].pt.x;
-            const float scaleFactor = mvInvScaleFactors[kpL.octave];
-            const float scaleduL = round(kpL.pt.x*scaleFactor);
-            const float scaledvL = round(kpL.pt.y*scaleFactor);
-            const float scaleduR0 = round(uR0*scaleFactor);
+            const cv::Point2f levelL = mpORBextractorLeft->ImageToLevel(kpL.pt, kpL.octave);
+            const cv::Point2f levelR0 = mpORBextractorRight->ImageToLevel(cv::Point2f(uR0, kpL.pt.y), kpL.octave);
+            const float scaleduL = round(levelL.x);
+            const float scaledvL = round(levelL.y);
+            const float scaleduR0 = round(levelR0.x);
 
             // sliding window search
             const int w = 5;
@@ -952,7 +953,8 @@ void Frame::ComputeStereoMatches()
                 continue;
 
             // Re-scaled coordinate
-            float bestuR = mvScaleFactors[kpL.octave]*((float)scaleduR0+(float)bestincR+deltaR);
+            const cv::Point2f levelR((float)scaleduR0+(float)bestincR+deltaR, scaledvL);
+            float bestuR = mpORBextractorRight->LevelToImage(levelR, kpL.octave).x;
 
             float disparity = (uL-bestuR);
 
