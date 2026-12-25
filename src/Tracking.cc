@@ -1807,6 +1807,9 @@ void Tracking::GrabImuData(const IMU::Point &imuMeasurement)
     mlQueueImuData.push_back(imuMeasurement);
 }
 
+// A longer step between two IMU samples counts as a gap.
+static const double MAX_IMU_PERIODS_PER_STEP = 5.0;
+
 void Tracking::PreintegrateIMU()
 {
 
@@ -1819,7 +1822,7 @@ void Tracking::PreintegrateIMU()
 
     mvImuFromLastFrame.clear();
     mvImuFromLastFrame.reserve(mlQueueImuData.size());
-    if(mlQueueImuData.size() == 0)
+    if(mlQueueImuData.size() == 0 && !mpLastImuPoint)
     {
         Verbose::PrintMess("Not IMU data in mlQueueImuData!!", Verbose::VERBOSITY_NORMAL);
         mCurrentFrame.setIntegrated();
@@ -1860,13 +1863,44 @@ void Tracking::PreintegrateIMU()
             usleep(500);
     }
 
-    const int n = mvImuFromLastFrame.size()-1;
-    if(n==0){
-        cout << "Empty IMU measurements vector!!!\n";
-        return;
-    }
+    if (!mpImuPreintegratedFromLastKF)
+        cout << "mpImuPreintegratedFromLastKF does not exist" << endl;
 
     IMU::Preintegrated* pImuPreintegratedFromLastFrame = new IMU::Preintegrated(mLastFrame.mImuBias,mCurrentFrame.mImuCalib);
+
+    const auto integrate = [&](const Eigen::Vector3f &acc, const Eigen::Vector3f &angVel,
+                               const float tstep, const bool bMeasured)
+    {
+        mpImuPreintegratedFromLastKF->IntegrateNewMeasurement(acc,angVel,tstep,bMeasured);
+        pImuPreintegratedFromLastFrame->IntegrateNewMeasurement(acc,angVel,tstep,bMeasured);
+    };
+
+    // The IMU stream can have gaps, up to many frames long (KITTI 05: 1.6 s).
+    // The time between the frames has to be integrated completely all the same.
+    // Where samples are missing, the last one is held and the step is marked
+    // as not measured, so that it hardly constrains the motion.
+    const double maxStep = MAX_IMU_PERIODS_PER_STEP / mImuFreq;
+    double tStart = mCurrentFrame.mpPrevFrame->mTimeStamp;
+    double tEnd = mCurrentFrame.mTimeStamp;
+    const double tFrame = tEnd;
+
+    // Gap at the start: the first sample comes late, or not at all.
+    const double tFirst = mvImuFromLastFrame.empty() ? tFrame : std::min(mvImuFromLastFrame.front().t, tFrame);
+    if(mvImuFromLastFrame.empty() || tFirst-tStart > maxStep)
+    {
+        const IMU::Point held = mpLastImuPoint ? *mpLastImuPoint : mvImuFromLastFrame.front();
+        integrate(held.a, held.w, tFirst-tStart, false);
+        tStart = tFirst;
+    }
+
+    // Gap at the end: integrated after the samples.
+    const bool bGapAtEnd = !mvImuFromLastFrame.empty() && tFrame-mvImuFromLastFrame.back().t > maxStep;
+    if(bGapAtEnd)
+        tEnd = mvImuFromLastFrame.back().t;
+
+    const int n = mvImuFromLastFrame.size()-1;
+    if(n==0 && tEnd>tStart)
+        integrate(mvImuFromLastFrame[0].a, mvImuFromLastFrame[0].w, tEnd-tStart, true);
 
     for(int i=0; i<n; i++)
     {
@@ -1875,12 +1909,12 @@ void Tracking::PreintegrateIMU()
         if((i==0) && (i<(n-1)))
         {
             float tab = mvImuFromLastFrame[i+1].t-mvImuFromLastFrame[i].t;
-            float tini = mvImuFromLastFrame[i].t-mCurrentFrame.mpPrevFrame->mTimeStamp;
+            float tini = mvImuFromLastFrame[i].t-tStart;
             acc = (mvImuFromLastFrame[i].a+mvImuFromLastFrame[i+1].a-
                     (mvImuFromLastFrame[i+1].a-mvImuFromLastFrame[i].a)*(tini/tab))*0.5f;
             angVel = (mvImuFromLastFrame[i].w+mvImuFromLastFrame[i+1].w-
                     (mvImuFromLastFrame[i+1].w-mvImuFromLastFrame[i].w)*(tini/tab))*0.5f;
-            tstep = mvImuFromLastFrame[i+1].t-mCurrentFrame.mpPrevFrame->mTimeStamp;
+            tstep = mvImuFromLastFrame[i+1].t-tStart;
         }
         else if(i<(n-1))
         {
@@ -1891,25 +1925,29 @@ void Tracking::PreintegrateIMU()
         else if((i>0) && (i==(n-1)))
         {
             float tab = mvImuFromLastFrame[i+1].t-mvImuFromLastFrame[i].t;
-            float tend = mvImuFromLastFrame[i+1].t-mCurrentFrame.mTimeStamp;
+            float tend = mvImuFromLastFrame[i+1].t-tEnd;
             acc = (mvImuFromLastFrame[i].a+mvImuFromLastFrame[i+1].a-
                     (mvImuFromLastFrame[i+1].a-mvImuFromLastFrame[i].a)*(tend/tab))*0.5f;
             angVel = (mvImuFromLastFrame[i].w+mvImuFromLastFrame[i+1].w-
                     (mvImuFromLastFrame[i+1].w-mvImuFromLastFrame[i].w)*(tend/tab))*0.5f;
-            tstep = mCurrentFrame.mTimeStamp-mvImuFromLastFrame[i].t;
+            tstep = tEnd-mvImuFromLastFrame[i].t;
         }
         else if((i==0) && (i==(n-1)))
         {
             acc = mvImuFromLastFrame[i].a;
             angVel = mvImuFromLastFrame[i].w;
-            tstep = mCurrentFrame.mTimeStamp-mCurrentFrame.mpPrevFrame->mTimeStamp;
+            tstep = tEnd-tStart;
         }
 
-        if (!mpImuPreintegratedFromLastKF)
-            cout << "mpImuPreintegratedFromLastKF does not exist" << endl;
-        mpImuPreintegratedFromLastKF->IntegrateNewMeasurement(acc,angVel,tstep);
-        pImuPreintegratedFromLastFrame->IntegrateNewMeasurement(acc,angVel,tstep);
+        const bool bMeasured = mvImuFromLastFrame[i+1].t-mvImuFromLastFrame[i].t <= maxStep;
+        integrate(acc, angVel, tstep, bMeasured);
     }
+
+    if(bGapAtEnd)
+        integrate(mvImuFromLastFrame.back().a, mvImuFromLastFrame.back().w, tFrame-tEnd, false);
+
+    if(!mvImuFromLastFrame.empty())
+        mpLastImuPoint.reset(new IMU::Point(mvImuFromLastFrame.back()));
 
     mCurrentFrame.mpImuPreintegratedFrame = pImuPreintegratedFromLastFrame;
     mCurrentFrame.mpImuPreintegrated = mpImuPreintegratedFromLastKF;
@@ -2364,6 +2402,7 @@ void Tracking::Track()
             cerr << "ERROR: Frame with a timestamp older than previous frame detected!" << endl;
             unique_lock<mutex> lock(mMutexImuQueue);
             mlQueueImuData.clear();
+            mpLastImuPoint.reset();
             CreateMapInAtlas();
             return;
         }

@@ -33,6 +33,7 @@
 
 #include <boost/serialization/serialization.hpp>
 #include <boost/serialization/vector.hpp>
+#include <boost/serialization/version.hpp>
 
 namespace ORB_SLAM3
 {
@@ -41,6 +42,13 @@ namespace IMU
 {
 
 const float GRAVITY_VALUE=9.81;
+
+// White-noise densities for time without IMU data, where the last sample is
+// held (gyro in rad/s/sqrt(Hz), accelerometer in m/s^2/sqrt(Hz)). They describe
+// how far the real motion can depart from that sample. Measured on KITTI
+// 05, 06 and 10 for gaps of 1.6 s: 0.09 and 0.75 (RMS).
+const float GAP_NOISE_GYRO=0.2;
+const float GAP_NOISE_ACC=1.0;
 
 //IMU measurement (gyro, accelerometer and timestamp)
 class Point
@@ -166,6 +174,12 @@ class Preintegrated
         ar & bu;
         ar & boost::serialization::make_array(db.data(), db.size());
         ar & mvMeasurements;
+
+        // Maps saved before version 1 have no gap information.
+        if(version >= 1)
+            ar & mvbMeasured;
+        else if(Archive::is_loading::value)
+            mvbMeasured.assign(mvMeasurements.size(), true);
     }
 
 public:
@@ -176,7 +190,11 @@ public:
     ~Preintegrated() {}
     void CopyFrom(Preintegrated* pImuPre);
     void Initialize(const Bias &b_);
-    void IntegrateNewMeasurement(const Eigen::Vector3f &acceleration, const Eigen::Vector3f &angVel, const float &dt);
+
+    // bMeasured = false: no IMU data arrived during dt, and the values are only
+    // a guess. The time still counts, but with the noise of a gap.
+    void IntegrateNewMeasurement(const Eigen::Vector3f &acceleration, const Eigen::Vector3f &angVel, const float &dt,
+                                 const bool bMeasured = true);
     void Reintegrate();
     void MergePrevious(Preintegrated* pPrev);
     void SetNewBias(const Bias &bu_);
@@ -245,7 +263,11 @@ private:
         float t;
     };
 
+    // Repeats the integration of the given steps.
+    void IntegrateAll(const std::vector<integrable> &vMeasurements, const std::vector<bool> &vbMeasured);
+
     std::vector<integrable> mvMeasurements;
+    std::vector<bool> mvbMeasured; // false = step without IMU data
 
     std::mutex mMutex;
 };
@@ -262,5 +284,7 @@ Eigen::Matrix3f NormalizeRotation(const Eigen::Matrix3f &R);
 }
 
 } //namespace ORB_SLAM2
+
+BOOST_CLASS_VERSION(ORB_SLAM3::IMU::Preintegrated, 1)
 
 #endif // IMUTYPES_H

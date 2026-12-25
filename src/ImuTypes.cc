@@ -115,7 +115,8 @@ Preintegrated::Preintegrated(const Bias &b_, const Calib &calib)
 Preintegrated::Preintegrated(Preintegrated* pImuPre): dT(pImuPre->dT),C(pImuPre->C), Info(pImuPre->Info),
      Nga(pImuPre->Nga), NgaWalk(pImuPre->NgaWalk), b(pImuPre->b), dR(pImuPre->dR), dV(pImuPre->dV),
     dP(pImuPre->dP), JRg(pImuPre->JRg), JVg(pImuPre->JVg), JVa(pImuPre->JVa), JPg(pImuPre->JPg), JPa(pImuPre->JPa),
-    avgA(pImuPre->avgA), avgW(pImuPre->avgW), bu(pImuPre->bu), db(pImuPre->db), mvMeasurements(pImuPre->mvMeasurements)
+    avgA(pImuPre->avgA), avgW(pImuPre->avgW), bu(pImuPre->bu), db(pImuPre->db), mvMeasurements(pImuPre->mvMeasurements),
+    mvbMeasured(pImuPre->mvbMeasured)
 {
 
 }
@@ -141,6 +142,7 @@ void Preintegrated::CopyFrom(Preintegrated* pImuPre)
     bu.CopyFrom(pImuPre->bu);
     db = pImuPre->db;
     mvMeasurements = pImuPre->mvMeasurements;
+    mvbMeasured = pImuPre->mvbMeasured;
 }
 
 
@@ -163,20 +165,38 @@ void Preintegrated::Initialize(const Bias &b_)
     avgW.setZero();
     dT=0.0f;
     mvMeasurements.clear();
+    mvbMeasured.clear();
 }
 
 void Preintegrated::Reintegrate()
 {
     std::unique_lock<std::mutex> lock(mMutex);
     const std::vector<integrable> aux = mvMeasurements;
+    const std::vector<bool> auxMeasured = mvbMeasured;
     Initialize(bu);
-    for(size_t i=0;i<aux.size();i++)
-        IntegrateNewMeasurement(aux[i].a,aux[i].w,aux[i].t);
+    IntegrateAll(aux, auxMeasured);
 }
 
-void Preintegrated::IntegrateNewMeasurement(const Eigen::Vector3f &acceleration, const Eigen::Vector3f &angVel, const float &dt)
+void Preintegrated::IntegrateAll(const std::vector<integrable> &vMeasurements, const std::vector<bool> &vbMeasured)
+{
+    for(size_t i=0;i<vMeasurements.size();i++)
+        IntegrateNewMeasurement(vMeasurements[i].a,vMeasurements[i].w,vMeasurements[i].t,vbMeasured[i]);
+}
+
+void Preintegrated::IntegrateNewMeasurement(const Eigen::Vector3f &acceleration, const Eigen::Vector3f &angVel, const float &dt,
+                                            const bool bMeasured)
 {
     mvMeasurements.push_back(integrable(acceleration,angVel,dt));
+    mvbMeasured.push_back(bMeasured);
+
+    // Noise of this step. Nga is the noise of one sample; a gap has no sample,
+    // so its noise follows from its duration.
+    Eigen::DiagonalMatrix<float,6> stepNoise = Nga;
+    if(!bMeasured && dt > 0.f)
+    {
+        stepNoise.diagonal().head<3>().setConstant(GAP_NOISE_GYRO*GAP_NOISE_GYRO/dt);
+        stepNoise.diagonal().tail<3>().setConstant(GAP_NOISE_ACC*GAP_NOISE_ACC/dt);
+    }
 
     // Position is updated firstly, as it depends on previously computed velocity and rotation.
     // Velocity is updated secondly, as it depends on previously computed rotation.
@@ -224,7 +244,7 @@ void Preintegrated::IntegrateNewMeasurement(const Eigen::Vector3f &acceleration,
     B.block<3,3>(0,0) = dRi.rightJ*dt;
 
     // Update covariance
-    C.block<9,9>(0,0) = A * C.block<9,9>(0,0) * A.transpose() + B*Nga*B.transpose();
+    C.block<9,9>(0,0) = A * C.block<9,9>(0,0) * A.transpose() + B*stepNoise*B.transpose();
     C.block<6,6>(9,9) += NgaWalk;
 
     // Update rotation jacobian wrt bias correction
@@ -251,13 +271,12 @@ void Preintegrated::MergePrevious(Preintegrated* pPrev)
 
     const std::vector<integrable > aux1 = pPrev->mvMeasurements;
     const std::vector<integrable> aux2 = mvMeasurements;
+    const std::vector<bool> auxMeasured1 = pPrev->mvbMeasured;
+    const std::vector<bool> auxMeasured2 = mvbMeasured;
 
     Initialize(bav);
-    for(size_t i=0;i<aux1.size();i++)
-        IntegrateNewMeasurement(aux1[i].a,aux1[i].w,aux1[i].t);
-    for(size_t i=0;i<aux2.size();i++)
-        IntegrateNewMeasurement(aux2[i].a,aux2[i].w,aux2[i].t);
-
+    IntegrateAll(aux1, auxMeasured1);
+    IntegrateAll(aux2, auxMeasured2);
 }
 
 void Preintegrated::SetNewBias(const Bias &bu_)

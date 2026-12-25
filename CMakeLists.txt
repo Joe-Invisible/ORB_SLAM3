@@ -624,6 +624,10 @@ add_executable(test_bias_prior_edges EXCLUDE_FROM_ALL project/tests/test_bias_pr
 target_link_libraries(test_bias_prior_edges ${PROJECT_NAME})
 set_target_properties(test_bias_prior_edges PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
+add_executable(test_imu_gaps EXCLUDE_FROM_ALL project/tests/test_imu_gaps.cc)
+target_link_libraries(test_imu_gaps ${PROJECT_NAME})
+set_target_properties(test_imu_gaps PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
 add_executable(test_windowed_inertial_ba EXCLUDE_FROM_ALL project/tests/test_windowed_inertial_ba.cc)
 target_link_libraries(test_windowed_inertial_ba ${PROJECT_NAME})
 set_target_properties(test_windowed_inertial_ba PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})

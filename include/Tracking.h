@@ -363,6 +363,10 @@ protected:
 
     // Vector of IMU measurements from previous to current frame (to be filled by PreintegrateIMU)
     std::vector<IMU::Point> mvImuFromLastFrame;
+
+    // Newest IMU sample used so far, held while no new ones arrive (null = none yet)
+    std::unique_ptr<IMU::Point> mpLastImuPoint;
+
     std::mutex mMutexImuQueue;
 
     // Imu calibration parameters
