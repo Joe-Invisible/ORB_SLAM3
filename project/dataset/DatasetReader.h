@@ -4,10 +4,18 @@
 #include <string>
 #include <vector>
 
+// One row of camera.csv: "timestamp_ns,filename[,...]" plus optional columns
+// found by header name:
+//   depth_filename  registered depth image, for RGB-D replay;
+//   right_filename  right image of a stereo pair, for stereo replay.
+// A right image is assumed to be captured at the row's timestamp (hardware-
+// synchronised pair, e.g. KITTI) and rectified together with the left image;
+// the reader does not check either assumption.
 struct CameraSample {
     std::int64_t timestamp_ns;
     std::string filename;
-    std::string depth_filename; // Optional registered depth image for RGB-D replay.
+    std::string depth_filename;
+    std::string right_filename;
 };
 
 struct ImuSample {

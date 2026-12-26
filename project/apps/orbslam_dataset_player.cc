@@ -35,8 +35,18 @@ void stop(int) { running = 0; }
 enum SensorMode {
     SENSOR_MONO,
     SENSOR_MONO_IMU,
+    SENSOR_STEREO,
+    SENSOR_STEREO_IMU,
     SENSOR_RGBD
 };
+
+bool UsesImu(SensorMode sensor) {
+    return sensor == SENSOR_MONO_IMU || sensor == SENSOR_STEREO_IMU;
+}
+
+bool UsesStereo(SensorMode sensor) {
+    return sensor == SENSOR_STEREO || sensor == SENSOR_STEREO_IMU;
+}
 
 struct Args {
     std::string vocabulary;
@@ -57,17 +67,35 @@ struct Args {
 };
 
 ORB_SLAM3::System::eSensor NativeSensor(SensorMode sensor) {
-    if (sensor == SENSOR_RGBD) {
+    switch (sensor) {
+    case SENSOR_MONO:
+        return ORB_SLAM3::System::MONOCULAR;
+    case SENSOR_MONO_IMU:
+        return ORB_SLAM3::System::IMU_MONOCULAR;
+    case SENSOR_STEREO:
+        return ORB_SLAM3::System::STEREO;
+    case SENSOR_STEREO_IMU:
+        return ORB_SLAM3::System::IMU_STEREO;
+    case SENSOR_RGBD:
         return ORB_SLAM3::System::RGBD;
     }
-    return sensor == SENSOR_MONO ? ORB_SLAM3::System::MONOCULAR : ORB_SLAM3::System::IMU_MONOCULAR;
+    throw std::logic_error("Unhandled sensor mode");
 }
 
 const char* SensorName(SensorMode sensor) {
-    if (sensor == SENSOR_RGBD) {
+    switch (sensor) {
+    case SENSOR_MONO:
+        return "monocular";
+    case SENSOR_MONO_IMU:
+        return "monocular-inertial";
+    case SENSOR_STEREO:
+        return "stereo";
+    case SENSOR_STEREO_IMU:
+        return "stereo-inertial";
+    case SENSOR_RGBD:
         return "RGB-D";
     }
-    return sensor == SENSOR_MONO ? "monocular" : "monocular-inertial";
+    throw std::logic_error("Unhandled sensor mode");
 }
 
 std::string joinPath(const std::string& a, const std::string& b) {
@@ -100,7 +128,7 @@ Args parseArgs(int argc, char** argv) {
     if (argc < 4) {
         throw std::runtime_error(
             "Usage: orbslam_dataset_player VOCAB SETTINGS DATASET "
-            "[--sensor mono|mono-imu|rgbd] [--absolute-timestamps] [--realtime|--fast] "
+            "[--sensor mono|mono-imu|stereo|stereo-imu|rgbd] [--absolute-timestamps] [--realtime|--fast] "
             "[--no-viewer] [--output-dir DIR] [--imu-adapter irtsp] [--mask-cache DIR | --semantic-model FILE] [--observe-masks|--async-semantics] "
             "[--object-tracking [--object-matcher box_iou|gaussian] [--object-min-iou X] "
             "[--object-max-misses N] [--object-max-frame-gap N] [--object-queue N] "
@@ -129,10 +157,13 @@ Args parseArgs(int argc, char** argv) {
         }
         const std::string arg = argv[i];
         if (arg == "--sensor") {
-            if (++i >= argc) throw std::runtime_error("--sensor requires mono, mono-imu or rgbd");
+            if (++i >= argc)
+                throw std::runtime_error("--sensor requires mono, mono-imu, stereo, stereo-imu or rgbd");
             const std::string mode = argv[i];
             if (mode == "mono") a.sensor = SENSOR_MONO;
             else if (mode == "mono-imu") a.sensor = SENSOR_MONO_IMU;
+            else if (mode == "stereo") a.sensor = SENSOR_STEREO;
+            else if (mode == "stereo-imu") a.sensor = SENSOR_STEREO_IMU;
             else if (mode == "rgbd") a.sensor = SENSOR_RGBD;
             else throw std::runtime_error("Unknown sensor mode: " + mode);
         } else if (arg == "--absolute-timestamps") {
@@ -167,6 +198,12 @@ Args parseArgs(int argc, char** argv) {
     }
     if (a.irtsp && a.sensor != SENSOR_MONO_IMU)
         throw std::runtime_error("The iRTSP IMU adapter requires --sensor mono-imu");
+    // Tracking::GrabImageStereo has neither the exclusion-mask path nor the
+    // async semantics hooks, so these options would be silently ignored.
+    const bool semanticOptions =
+        a.filter.enabled() || a.filter.asyncSemantics || a.objects.enabled;
+    if (UsesStereo(a.sensor) && semanticOptions)
+        throw std::runtime_error("Semantic filtering and object tracking are not supported in stereo modes");
     if (a.check_atlas && a.resave_atlas)
         throw std::runtime_error("Select --check-atlas or --resave-atlas");
     return a;
@@ -232,15 +269,24 @@ int main(int argc, char** argv) {
                       << "Separate linear interpolation at gyro times and camera boundaries; no extrapolation.\n";
         }
 
-        if (args.sensor == SENSOR_MONO_IMU && imu.empty()) {
+        if (UsesImu(args.sensor) && imu.empty()) {
             throw std::runtime_error(
                 dataset.hasRawImu() ?
                 "Dataset contains independent raw gyro/accel; select --imu-adapter irtsp with calibrated iRTSP settings." :
-                "--sensor mono-imu requested, but this dataset has no IMU stream");
+                std::string(SensorName(args.sensor)) +
+                    " mode requested, but this dataset has no IMU stream");
+        }
+
+        if (UsesStereo(args.sensor)) {
+            for (const CameraSample& frame : camera) {
+                if (frame.right_filename.empty()) {
+                    throw std::runtime_error("Stereo needs a right_filename column in camera.csv");
+                }
+            }
         }
 
         const std::int64_t origin_ns = args.absolute_timestamps ? 0 :
-            (args.sensor == SENSOR_MONO_IMU)
+            UsesImu(args.sensor)
                 ? std::min(camera.front().timestamp_ns, imu.front().timestamp_ns)
                 : camera.front().timestamp_ns;
 
@@ -251,8 +297,9 @@ int main(int argc, char** argv) {
                   << "\nPlayback: " << (args.realtime ? "realtime" : "fast/unthrottled")
                   << "\nTimestamp origin: " << origin_ns << " ns\n";
 
-        if (args.sensor == SENSOR_MONO && !imu.empty()) {
-            std::cout << "IMU stream present but intentionally ignored in monocular mode.\n";
+        if (!UsesImu(args.sensor) && !imu.empty()) {
+            std::cout << "IMU stream present but intentionally ignored in "
+                      << SensorName(args.sensor) << " mode.\n";
         }
 
         makeDirectories(args.output_dir);
@@ -308,7 +355,7 @@ int main(int argc, char** argv) {
         }
 
         std::size_t imu_index = 0;
-        if (args.sensor == SENSOR_MONO_IMU && !args.irtsp) {
+        if (UsesImu(args.sensor) && !args.irtsp) {
             if (imu.front().timestamp_ns > camera.front().timestamp_ns) {
                 std::cerr << "WARNING: IMU begins after the first camera frame. "
                              "Visual-inertial initialization may be weakened.\n";
@@ -344,10 +391,24 @@ int main(int argc, char** argv) {
                 }
             }
 
+            // The right image shares the left image's timestamp (see CameraSample).
+            cv::Mat right;
+            if (UsesStereo(args.sensor)) {
+                const std::string right_path = dataset.absolutePath(camera[i].right_filename);
+                right = cv::imread(right_path, cv::IMREAD_UNCHANGED);
+                if (right.empty()) {
+                    throw std::runtime_error("Cannot load right image " + right_path);
+                }
+                if (right.size() != image.size() || right.type() != image.type()) {
+                    throw std::runtime_error("Right image differs in size or type from the left: " +
+                                             right_path);
+                }
+            }
+
             const double frame_time_s = secondsFrom(camera[i].timestamp_ns, origin_ns);
             imu_batch.clear();
 
-            if (args.sensor == SENSOR_MONO_IMU && (i > 0 || args.irtsp)) {
+            if (UsesImu(args.sensor) && (i > 0 || args.irtsp)) {
                 while (imu_index < imu.size() &&
                        imu[imu_index].timestamp_ns <= camera[i].timestamp_ns) {
                     const ImuSample& m = imu[imu_index];
@@ -382,6 +443,9 @@ int main(int argc, char** argv) {
                           << (args.filter.observeOnly ? "observe" : "reject") << ',' << filterMs << '\n';
             } else if (args.sensor == SENSOR_RGBD) {
                 slam.TrackRGBD(image, depth, frame_time_s);
+            } else if (UsesStereo(args.sensor)) {
+                // imu_batch stays empty in stereo-only mode.
+                slam.TrackStereo(image, right, frame_time_s, imu_batch);
             } else if (args.sensor == SENSOR_MONO) {
                 slam.TrackMonocular(image, frame_time_s);
             } else {
@@ -406,7 +470,7 @@ int main(int argc, char** argv) {
 
             if ((i + 1) % 30 == 0 || i + 1 == camera.size()) {
                 std::cout << "\rFrame " << (i + 1) << '/' << camera.size();
-                if (args.sensor == SENSOR_MONO_IMU) {
+                if (UsesImu(args.sensor)) {
                     std::cout << " | IMU batch " << imu_batch.size();
                 }
                 std::cout << " | track " << std::fixed << std::setprecision(1)
@@ -472,6 +536,9 @@ int main(int argc, char** argv) {
                 slam.SaveTrajectoryTUM(joinPath(args.output_dir, "CameraTrajectory.txt"));
                 slam.SaveKeyFrameTrajectoryTUM(joinPath(args.output_dir, "KeyFrameTrajectory.txt"));
             } else {
+                // Monocular-inertial, stereo and stereo-inertial. For the
+                // inertial modes upstream writes IMU-body poses (Twb), not
+                // camera poses; stereo-only writes left-camera poses.
                 slam.SaveTrajectoryEuRoC(joinPath(args.output_dir, "CameraTrajectory.txt"));
                 slam.SaveKeyFrameTrajectoryEuRoC(joinPath(args.output_dir, "KeyFrameTrajectory.txt"));
             }

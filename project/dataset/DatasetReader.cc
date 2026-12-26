@@ -51,6 +51,7 @@ std::vector<CameraSample> DatasetReader::loadCameraCsv(const std::string& path) 
     std::string line;
     bool first_data_line = true;
     int depth_column = -1;
+    int right_column = -1;
 
     while (std::getline(f, line)) {
         if (isCommentOrBlank(line)) continue;
@@ -64,6 +65,9 @@ std::vector<CameraSample> DatasetReader::loadCameraCsv(const std::string& path) 
                 for (size_t column = 0; column < c.size(); ++column) {
                     if (c[column] == "depth_filename") {
                         depth_column = column;
+                    }
+                    if (c[column] == "right_filename") {
+                        right_column = column;
                     }
                 }
                 continue;
@@ -79,6 +83,12 @@ std::vector<CameraSample> DatasetReader::loadCameraCsv(const std::string& path) 
                 throw std::runtime_error("Missing depth filename: " + line);
             }
             sample.depth_filename = c[depth_column];
+        }
+        if (right_column >= 0) {
+            if (static_cast<size_t>(right_column) >= c.size() || c[right_column].empty()) {
+                throw std::runtime_error("Missing right filename: " + line);
+            }
+            sample.right_filename = c[right_column];
         }
         out.push_back(sample);
     }

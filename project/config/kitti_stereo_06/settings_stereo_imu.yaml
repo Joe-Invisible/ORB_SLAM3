@@ -1,0 +1,81 @@
+%YAML:1.0
+
+# KITTI odometry sequence 06 (raw drive 2011_09_30_drive_0020),
+# stereo-inertial, colour pair image_02 (left) / image_03 (right).
+#
+# Camera section: identical to settings_stereo.yaml in this folder; see that
+# file for the baseline derivation and the choice of ORB thresholds.
+#
+# IMU section: copied unchanged from the mono-inertial baseline
+# (project/config/kitti_mono_imu_06/settings.yaml, written by
+# prepare_kitti_raw_imu.py), so the stereo-inertial and mono-inertial runs
+# differ only in the camera input. In particular:
+#   - the 75 ms image delay is applied in imu.csv, not here, so the same
+#     kitti_ready_imu/06 imu.csv must be used;
+#   - T_b_c1 refers to the left camera (rectified image_02), which is also
+#     Camera1 here;
+#   - the noise values are the stream estimates of the baseline; the
+#     ground-truth check found them too optimistic (accel ~3.9x,
+#     gyro ~1.8x), see settings_noise_gt.yaml for the alternative.
+
+File.version: "1.0"
+
+Camera.type: "Rectified"
+
+Camera1.fx: 707.091200
+Camera1.fy: 707.091200
+Camera1.cx: 601.887300
+Camera1.cy: 183.110400
+
+Camera.width: 1226
+Camera.height: 370
+
+Camera.fps: 10
+
+# Images are read with OpenCV, which returns BGR.
+Camera.RGB: 0
+
+Stereo.b: 0.535449
+Stereo.ThDepth: 40.0
+
+#--------------------------------------------------------------------------------------------
+# ORB Parameters
+#--------------------------------------------------------------------------------------------
+ORBextractor.nFeatures: 2000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 12
+ORBextractor.minThFAST: 7
+
+#--------------------------------------------------------------------------------------------
+# Viewer Parameters
+#--------------------------------------------------------------------------------------------
+Viewer.KeyFrameSize: 0.6
+Viewer.KeyFrameLineWidth: 2.0
+Viewer.GraphLineWidth: 1.0
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.7
+Viewer.CameraLineWidth: 3.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -100.0
+Viewer.ViewpointZ: -0.1
+Viewer.ViewpointF: 2000.0
+
+#--------------------------------------------------------------------------------------------
+# IMU (OXTS RT3003, KITTI raw extract stream), from kitti_mono_imu_06/settings.yaml
+#--------------------------------------------------------------------------------------------
+# T_b_c1: camera (rectified image_02) -> body (OXTS: x forward, y left, z up).
+IMU.T_b_c1: !!opencv-matrix
+   rows: 4
+   cols: 4
+   dt: f
+   data: [-0.001088634, -0.008512072,  0.999963181,  1.137749896,
+          -0.999976401, -0.006777673, -0.001146344, -0.251691974,
+           0.006787179, -0.999940733, -0.008504492,  0.724744939,
+           0.000000000,  0.000000000,  0.000000000,  1.000000000]
+
+IMU.NoiseGyro: 1.437265e-04
+IMU.NoiseAcc: 4.075394e-03
+IMU.GyroWalk: 1.900000e-05
+IMU.AccWalk: 3.000000e-03
+IMU.Frequency: 100.0

@@ -1,0 +1,57 @@
+%YAML:1.0
+
+# KITTI odometry sequence 06, stereo, grey pair: left = image_0,
+# right = image_1.
+#
+# Calibration source: P0 and P1 in the odometry calib.txt. The baseline is
+# 379.8145 / 707.0912 = 0.537151 m; P0 and P1 have no y or z offset.
+#
+# Everything except the baseline equals settings_stereo.yaml (colour pair).
+# Trajectories are poses of image_0, about 6 cm from image_2.
+
+File.version: "1.0"
+
+Camera.type: "Rectified"
+
+Camera1.fx: 707.091200
+Camera1.fy: 707.091200
+Camera1.cx: 601.887300
+Camera1.cy: 183.110400
+
+# Raw sync images (rectified, cropped) and odometry images are both 1226x370.
+Camera.width: 1226
+Camera.height: 370
+
+Camera.fps: 10
+
+# Single-channel images; the channel order is not used.
+Camera.RGB: 0
+
+Stereo.b: 0.537151
+
+# Close/far threshold in baselines: points closer than 40 b (~21.4 m) are
+# triangulated from one stereo pair.
+Stereo.ThDepth: 40.0
+
+#--------------------------------------------------------------------------------------------
+# ORB Parameters
+#--------------------------------------------------------------------------------------------
+ORBextractor.nFeatures: 2000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 12
+ORBextractor.minThFAST: 7
+
+#--------------------------------------------------------------------------------------------
+# Viewer Parameters
+#--------------------------------------------------------------------------------------------
+Viewer.KeyFrameSize: 0.6
+Viewer.KeyFrameLineWidth: 2.0
+Viewer.GraphLineWidth: 1.0
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.7
+Viewer.CameraLineWidth: 3.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -100.0
+Viewer.ViewpointZ: -0.1
+Viewer.ViewpointF: 2000.0

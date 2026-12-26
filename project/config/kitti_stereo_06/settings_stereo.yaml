@@ -1,0 +1,73 @@
+%YAML:1.0
+
+# KITTI odometry sequence 06 (raw drive 2011_09_30_drive_0020), stereo,
+# colour pair: left = image_02 / odometry image_2, right = raw sync image_03.
+#
+# The left camera is the same image stream as the monocular and
+# mono-inertial runs (project/config/kitti_mono_imu_06/settings.yaml), so
+# trajectories are expressed in the same camera frame.
+#
+# Calibration source: 2011_09_30/calib_cam_to_cam.txt (identical to P2/P3
+# in the odometry calib.txt). Both images are rectified to the common
+# R_rect_00 frame and share fx, fy, cx, cy, so they are used as ideal
+# rectified images (Camera.type "Rectified": no distortion, no Stereo.T_c1_c2).
+#
+# Baseline: the camera centre offset of each rectified camera is
+#   t = K^-1 * P_rect[:, 3]
+#   t_02 = [ 0.061031, -0.001440, 0.006203] m
+#   t_03 = [-0.474418,  0.001870, 0.003318] m
+# so the x baseline is 0.535449 m. (The grey pair image_0/image_1 has
+# 0.53716 m, which is what upstream KITTI04-12.yaml uses; do not copy it.)
+# The remaining offsets between the colour cameras, 3.3 mm in y and
+# 2.9 mm in z, are ignored by the Rectified model.
+#
+# ORB and stereo thresholds follow upstream Examples/Stereo/KITTI04-12.yaml
+# (iniThFAST 12). The monocular settings follow the monocular upstream file
+# (iniThFAST 20), so the two configurations differ in this parameter.
+
+File.version: "1.0"
+
+Camera.type: "Rectified"
+
+Camera1.fx: 707.091200
+Camera1.fy: 707.091200
+Camera1.cx: 601.887300
+Camera1.cy: 183.110400
+
+# Raw sync images (rectified, cropped) and odometry images are both 1226x370.
+Camera.width: 1226
+Camera.height: 370
+
+Camera.fps: 10
+
+# Images are read with OpenCV, which returns BGR.
+Camera.RGB: 0
+
+Stereo.b: 0.535449
+
+# Close/far threshold in baselines: points closer than 40 b (~21.4 m) are
+# triangulated from one stereo pair.
+Stereo.ThDepth: 40.0
+
+#--------------------------------------------------------------------------------------------
+# ORB Parameters
+#--------------------------------------------------------------------------------------------
+ORBextractor.nFeatures: 2000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 12
+ORBextractor.minThFAST: 7
+
+#--------------------------------------------------------------------------------------------
+# Viewer Parameters
+#--------------------------------------------------------------------------------------------
+Viewer.KeyFrameSize: 0.6
+Viewer.KeyFrameLineWidth: 2.0
+Viewer.GraphLineWidth: 1.0
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.7
+Viewer.CameraLineWidth: 3.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -100.0
+Viewer.ViewpointZ: -0.1
+Viewer.ViewpointF: 2000.0
