@@ -1,0 +1,105 @@
+%YAML:1.0
+
+# KITTI odometry sequences 05, 06 and 10 (raw drives of 2011_09_30), left grey
+# camera (image_0) with the OXTS IMU, monocular-inertial.
+#
+# Best project settings as of 25 December 2026. One or two runs per sequence:
+# t_rel 0.6-0.8 %, position error (RMSE) 0.9-2.0 m, map size within 1 %.
+# All three sequences were used while these settings were developed.
+#
+# Data: a sequence prepared by prepare_kitti_raw_imu.py, with camera.csv
+# pointing to image_0 instead of image_2. Do not use this file with the colour
+# images: image_2 has another lens.
+#
+# Calibration: Cvisic et al. 2021 (arXiv 2109.03462) recalibrated the raw grey
+# cameras. KITTI's rectified images still contain a small distortion. The
+# values below are a pinhole model with distortion, fitted to that calibration
+# for the rectified image_0 (0.10 px RMS).
+#
+# The camera frame is therefore rotated slightly against KITTI's own frame. The
+# exported trajectory holds IMU poses; convert them to the camera with KITTI's
+# extrinsics before comparing with KITTI's ground truth.
+
+File.version: "1.0"
+
+Camera.type: "PinHole"
+
+Camera1.fx: 704.158529
+Camera1.fy: 707.326962
+Camera1.cx: 608.366550
+Camera1.cy: 181.885973
+
+Camera1.k1: 0.034546
+Camera1.k2: -0.030205
+Camera1.p1: -0.001781
+Camera1.p2: 0.002003
+Camera1.k3: 0.018579
+
+Camera.width: 1226
+Camera.height: 370
+
+Camera.fps: 10
+
+# The images are grey, so the colour order has no effect.
+Camera.RGB: 0
+
+ORBextractor.nFeatures: 2000
+ORBextractor.scaleFactor: 1.2
+ORBextractor.nLevels: 8
+ORBextractor.iniThFAST: 20
+ORBextractor.minThFAST: 7
+
+Viewer.KeyFrameSize: 0.1
+Viewer.KeyFrameLineWidth: 1.0
+Viewer.GraphLineWidth: 1.0
+Viewer.PointSize: 2.0
+Viewer.CameraSize: 0.15
+Viewer.CameraLineWidth: 2.0
+Viewer.ViewpointX: 0.0
+Viewer.ViewpointY: -10.0
+Viewer.ViewpointZ: -0.1
+Viewer.ViewpointF: 2000.0
+
+#--------------------------------------------------------------------------------------------
+# IMU (OXTS RT3003, KITTI raw extract stream), added by prepare_kitti_raw_imu.py
+#--------------------------------------------------------------------------------------------
+# Images placed 75.0 ms after their timestamps on the IMU clock
+# (applied to imu.csv; see the tool's docstring).
+# T_b_c1: camera (image_0, recalibrated) -> body (OXTS: x forward, y left, z up).
+IMU.T_b_c1: !!opencv-matrix
+   rows: 4
+   cols: 4
+   dt: f
+   data: [-0.010047388, -0.004925550, 0.999937395, 1.143898706,
+          -0.999935176, -0.005312491, -0.010073535, -0.312718471,
+          0.005361774, -0.999973688, -0.004871853, 0.726546045,
+          0.000000000, 0.000000000, 0.000000000, 1.000000000]
+
+# White noise estimated from the stream (includes vehicle vibration);
+# random walks are fixed defaults.
+IMU.NoiseGyro: 1.437265e-04
+IMU.NoiseAcc: 4.075394e-03
+IMU.GyroWalk: 1.900000e-05
+IMU.AccWalk: 3.000000e-03
+IMU.Frequency: 100.0
+
+# Project option: keep a zero-mean prior on the accelerometer bias in VIBA 2,
+# as strong as the one upstream uses in VIBA 1 (information 1e5). Without it,
+# VIBA 2 can tilt the map and hide the tilt behind a false bias.
+IMU.VIBA2AccBiasSigma: 0.00316
+
+# Tracked points needed before the IMU is initialized, as in monocular
+# tracking (upstream mono-inertial: 50).
+IMU.PreInitMinInliers: 30
+
+# Project option: visual-inertial BA over the newest keyframes with free poses
+# and explicit scale (see project/inertial/WindowedInertialRefinement.cc).
+# 0 = off, 1 = log only, 2 = apply and rescale the whole map,
+# 3 = apply and rescale only the window (gravity is then always held fixed).
+IMU.WindowedBA: 3
+IMU.WindowedBAKeyFrames: 100
+IMU.WindowedBAInterval: 5.0
+
+# Only the newest 50 keyframes of each window take the BA result (0 = all).
+# The older half keeps its size, which stops the map from becoming too large.
+IMU.WindowedBAUpdateKeyFrames: 50
