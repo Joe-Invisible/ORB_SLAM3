@@ -351,6 +351,10 @@ protected:
     // Perform preintegration from last frame
     void PreintegrateIMU();
 
+    // During a gap in the IMU stream, holds the turning rate between the last
+    // two tracked frames instead of that of the last IMU sample.
+    void HoldTrackedRotation();
+
     // Reset IMU biases and compute frame velocity
     void ResetFrameIMU();
 
@@ -365,7 +369,8 @@ protected:
     // Vector of IMU measurements from previous to current frame (to be filled by PreintegrateIMU)
     std::vector<IMU::Point> mvImuFromLastFrame;
 
-    // Newest IMU sample used so far, held while no new ones arrive (null = none yet)
+    // Newest IMU sample used so far, held while no new ones arrive (null = none yet).
+    // During a gap, HoldTrackedRotation replaces its turning rate.
     std::unique_ptr<IMU::Point> mpLastImuPoint;
 
     std::mutex mMutexImuQueue;

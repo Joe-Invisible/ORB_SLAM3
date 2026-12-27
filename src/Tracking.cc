@@ -1881,8 +1881,9 @@ void Tracking::PreintegrateIMU()
 
     // The IMU stream can have gaps, up to many frames long (KITTI 05: 1.6 s).
     // The time between the frames has to be integrated completely all the same.
-    // Where samples are missing, the last one is held and the step is marked
-    // as not measured, so that it hardly constrains the motion.
+    // Where samples are missing, the last one is held (its turning rate follows
+    // the images, see HoldTrackedRotation) and the step is marked as not
+    // measured, so that it hardly constrains the motion.
     const double maxStep = MAX_IMU_PERIODS_PER_STEP / mImuFreq;
     double tStart = mCurrentFrame.mpPrevFrame->mTimeStamp;
     double tEnd = mCurrentFrame.mTimeStamp;
@@ -1962,6 +1963,27 @@ void Tracking::PreintegrateIMU()
     //Verbose::PrintMess("Preintegration is finished!! ", Verbose::VERBOSITY_DEBUG);
 }
 
+
+void Tracking::HoldTrackedRotation()
+{
+    if(!mpLastImuPoint || mState != OK || mLastProcessedState != OK)
+        return;
+
+    const double maxStep = MAX_IMU_PERIODS_PER_STEP / mImuFreq;
+    const bool bInGap = mCurrentFrame.mTimeStamp - mpLastImuPoint->t > maxStep;
+    const double dt = mCurrentFrame.mTimeStamp - mLastFrame.mTimeStamp;
+    if(!bInGap || dt <= 0.0)
+        return;
+
+    // A gap can last longer than a turn (KITTI 00: 1.6 s, 30 deg/s), so the
+    // last sample soon predicts the next frame several degrees wrong. The
+    // images still show the turning; it is stored like a gyroscope sample,
+    // with the bias.
+    const Eigen::Matrix3f Rlc = mLastFrame.GetImuRotation().transpose() * mCurrentFrame.GetImuRotation();
+    const Eigen::Vector3f turningRate = Sophus::SO3f(IMU::NormalizeRotation(Rlc)).log() / static_cast<float>(dt);
+    const IMU::Bias& bias = mCurrentFrame.mImuBias;
+    mpLastImuPoint->w = turningRate + Eigen::Vector3f(bias.bwx, bias.bwy, bias.bwz);
+}
 
 bool Tracking::PredictStateIMU()
 {
@@ -2827,7 +2849,11 @@ void Tracking::Track()
             }
 
             if(mSensor == System::IMU_MONOCULAR || mSensor == System::IMU_STEREO || mSensor == System::IMU_RGBD)
+            {
                 mpMapDrawer->SetCurrentCameraPose(mCurrentFrame.GetPose());
+                if(pCurrentMap->isImuInitialized() && mCurrentFrame.isSet())
+                    HoldTrackedRotation();
+            }
 
             // Clean VO matches
             for(int i=0; i<mCurrentFrame.N; i++)
