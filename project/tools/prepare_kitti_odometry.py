@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Create a zero-copy monocular view of one KITTI odometry sequence.
 
-Uses the left colour camera (image_2): segmentation needs colour, and the
-greyscale image_0 is a different physical camera, so its pixels would not
-line up with masks computed on image_2.
+Uses the left colour camera (image_2) by default: segmentation needs colour,
+and the greyscale image_0 is a different physical camera, so its pixels would
+not line up with masks computed on image_2. --camera image_0 selects the left
+grey camera, for which a published recalibration exists (see
+project/config/kitti_mono_imu_gray/settings.yaml).
 
 Output layout, read by orbslam_dataset_player:
 
   camera.csv        timestamp_ns, filename
-  image_2/          symlink to the sequence's colour images
-  groundtruth.txt   Twc of the image_2 camera, TUM format
+  image_2/          symlink to the sequence's images (or image_0/)
+  groundtruth.txt   Twc of the chosen camera, TUM format
   settings.yaml     ORB-SLAM3 monocular settings for this sequence
 
 Timestamps
@@ -25,12 +27,15 @@ Ground truth
       T_w_cam2 = T_w_cam0 * T_cam0_cam2,   T_cam0_cam2 = [I | -t2],
       t2 = K2^-1 * P2[:, 3].
 
+  For image_0 the poses are used unchanged (P0 has no offset).
+
 Settings
-  Intrinsics come from P2 in the sequence's calib.txt; image size from the
-  first image. The images are rectified, so distortion is zero. ORB and
-  viewer settings are those of Examples/Monocular/KITTI04-12.yaml.
+  Intrinsics come from P2 (P0 for image_0) in the sequence's calib.txt; image
+  size from the first image. The images are rectified, so distortion is zero.
+  ORB and viewer settings are those of Examples/Monocular/KITTI04-12.yaml.
 
 Usage: prepare_kitti_odometry.py KITTI_ROOT SEQUENCE --output DIR
+       [--camera image_0]
   KITTI_ROOT contains sequences/NN/{image_2,times.txt,calib.txt} and
   poses/NN.txt.
 """
@@ -46,9 +51,9 @@ import numpy as np
 
 SETTINGS_TEMPLATE = """%YAML:1.0
 
-# KITTI odometry sequence {sequence}, left colour camera (image_2), monocular.
+# KITTI odometry sequence {sequence}, {camera_name}, monocular.
 # Written by project/tools/prepare_kitti_odometry.py from the sequence's
-# calib.txt (P2) and image size. Rectified images: zero distortion.
+# calib.txt ({projection_name}) and image size. Rectified images: zero distortion.
 # ORB and viewer settings follow Examples/Monocular/KITTI04-12.yaml.
 
 File.version: "1.0"
@@ -92,6 +97,13 @@ Viewer.ViewpointF: 2000.0
 """
 
 
+# Image folder -> projection matrix in calib.txt and description.
+CAMERAS = {
+    'image_0': ('P0', 'left grey camera (image_0)'),
+    'image_2': ('P2', 'left colour camera (image_2)'),
+}
+
+
 def read_projection(calib_path, name):
     for line in calib_path.read_text().splitlines():
         if line.startswith(name + ':'):
@@ -130,10 +142,11 @@ def matrix_to_quaternion(rotation):
     return quaternion if quaternion[3] >= 0 else -quaternion
 
 
-def prepare(kitti_root, sequence, output):
+def prepare(kitti_root, sequence, output, camera='image_2'):
+    projection_name, camera_name = CAMERAS[camera]
     kitti_root, output = Path(kitti_root).resolve(), Path(output).resolve()
     sequence_dir = kitti_root / 'sequences' / sequence
-    images = sorted((sequence_dir / 'image_2').glob('*.png'))
+    images = sorted((sequence_dir / camera).glob('*.png'))
     times = [line.strip() for line in (sequence_dir / 'times.txt').read_text().splitlines()
              if line.strip()]
     poses = np.loadtxt(kitti_root / 'poses' / f'{sequence}.txt').reshape(-1, 3, 4)
@@ -145,16 +158,16 @@ def prepare(kitti_root, sequence, output):
         if image.stem != f'{index:06d}':
             raise ValueError(f'Unexpected image name {image.name} at index {index}')
 
-    projection = read_projection(sequence_dir / 'calib.txt', 'P2')
+    projection = read_projection(sequence_dir / 'calib.txt', projection_name)
     offset = camera_offset(projection)
-    cam0_to_cam2 = np.eye(4)
-    cam0_to_cam2[:3, 3] = -offset
+    cam0_to_camera = np.eye(4)
+    cam0_to_camera[:3, 3] = -offset
 
     first = cv2.imread(str(images[0]), cv2.IMREAD_UNCHANGED)
     height, width = first.shape[:2]
 
     output.mkdir(parents=True, exist_ok=False)
-    (output / 'image_2').symlink_to(sequence_dir / 'image_2', target_is_directory=True)
+    (output / camera).symlink_to(sequence_dir / camera, target_is_directory=True)
 
     timestamps_ns = [int(Decimal(value) * 1_000_000_000) for value in times]
     if any(b <= a for a, b in zip(timestamps_ns, timestamps_ns[1:])):
@@ -164,29 +177,31 @@ def prepare(kitti_root, sequence, output):
         writer = csv.writer(stream)
         writer.writerow(['timestamp_ns', 'filename'])
         for timestamp, image in zip(timestamps_ns, images):
-            writer.writerow([timestamp, f'image_2/{image.name}'])
+            writer.writerow([timestamp, f'{camera}/{image.name}'])
 
     with (output / 'groundtruth.txt').open('x') as stream:
-        stream.write(f'# Twc of the image_2 camera, KITTI odometry sequence {sequence}\n')
-        stream.write('# from poses/NN.txt (image_0) and P2 (prepare_kitti_odometry.py)\n')
+        stream.write(f'# Twc of the {camera} camera, KITTI odometry sequence {sequence}\n')
+        stream.write('# from poses/NN.txt (image_0) and ' + projection_name +
+                     ' (prepare_kitti_odometry.py)\n')
         stream.write('# timestamp tx ty tz qx qy qz qw\n')
         for timestamp, pose in zip(timestamps_ns, poses):
             world_to_cam0 = np.eye(4)
             world_to_cam0[:3, :] = pose
-            world_to_cam2 = world_to_cam0 @ cam0_to_cam2
-            x, y, z, w = matrix_to_quaternion(world_to_cam2[:3, :3])
-            tx, ty, tz = world_to_cam2[:3, 3]
+            world_to_camera = world_to_cam0 @ cam0_to_camera
+            x, y, z, w = matrix_to_quaternion(world_to_camera[:3, :3])
+            tx, ty, tz = world_to_camera[:3, 3]
             stream.write(f'{timestamp / 1e9:.9f} {tx:.9f} {ty:.9f} {tz:.9f} '
                          f'{x:.9f} {y:.9f} {z:.9f} {w:.9f}\n')
 
     (output / 'settings.yaml').write_text(SETTINGS_TEMPLATE.format(
         sequence=sequence,
+        camera_name=camera_name, projection_name=projection_name,
         fx=projection[0, 0], fy=projection[1, 1],
         cx=projection[0, 2], cy=projection[1, 2],
         width=width, height=height))
 
     print(f'Sequence {sequence}: {len(images)} frames, {width}x{height}, '
-          f'image_2 centre offset from image_0 {np.round(-offset, 4)} m')
+          f'{camera} centre offset from image_0 {np.round(-offset, 4)} m')
     print(f'Zero-copy dataset: {output}')
 
 
@@ -196,8 +211,9 @@ def main():
     parser.add_argument('kitti_root', type=Path)
     parser.add_argument('sequence', help='two-digit sequence number, e.g. 04')
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--camera', choices=sorted(CAMERAS), default='image_2')
     args = parser.parse_args()
-    prepare(args.kitti_root, args.sequence, args.output)
+    prepare(args.kitti_root, args.sequence, args.output, args.camera)
 
 
 if __name__ == '__main__':

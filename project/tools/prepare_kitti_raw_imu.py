@@ -3,20 +3,23 @@
 
 Input:
   MONO_DIR   a sequence prepared by prepare_kitti_odometry.py (camera.csv,
-             image_2, groundtruth.txt, settings.yaml)
+             image_2 or image_0, groundtruth.txt, settings.yaml)
   RAW_DIR    the drive fetched by fetch_kitti_raw_imu.py (extract/, sync/)
   CALIB_DIR  the date's calibration (calib_imu_to_velo.txt,
              calib_velo_to_cam.txt, calib_cam_to_cam.txt)
 
-Output (OUTPUT): camera.csv, imu.csv, image_2 (symlink), groundtruth.txt
+Output (OUTPUT): camera.csv, imu.csv, the image folder (symlink), groundtruth.txt
 (symlink) and settings.yaml with an IMU block, for
 orbslam_dataset_player --sensor mono-imu.
 
 Frames and clocks
 -----------------
 Odometry frame k is raw sync frame k (checked pixel for pixel on sequence
-06). camera.csv keeps the odometry times (times.txt), which equal the raw
-sync image timestamps minus the first one to within 1 ms.
+06). Sequence 08 is the exception: it starts at raw frame 1100, which is
+passed as --first-raw-frame. camera.csv keeps the odometry times (times.txt),
+which equal the raw sync image timestamps minus that of the sequence's first
+frame to within 3 ms. The tool stops if a neighbouring raw frame matches these
+times better.
 
 The images lag their timestamps relative to the OXTS clock. On drive
 2011_09_30_drive_0020 (sequence 06) the camera rotation rate from monocular
@@ -43,12 +46,13 @@ since inertial tracking needs IMU data before each frame.
 IMU frame and extrinsics
 ------------------------
 The OXTS axes are x forward, y left, z up; imu.csv uses wx, wy, wz (rad/s)
-and ax, ay, az (m/s^2, including gravity) in that frame. The camera is the
-rectified left colour camera (image_2):
+and ax, ay, az (m/s^2, including gravity) in that frame. For the rectified
+left colour camera (image_2):
 
   T_c2_imu = [I | t2] * [R_rect_00 | 0] * T_cam0_velo * T_velo_imu
 
-with t2 = K2^-1 P_rect_02[:, 3]. settings.yaml gets T_b_c1 = T_c2_imu^-1.
+with t2 = K2^-1 P_rect_02[:, 3], and the same with P_rect_00 for the left grey
+camera (image_0). settings.yaml gets T_b_c1 = T_c2_imu^-1.
 
 Noise densities are estimated from the stream itself: the standard
 deviation of first differences / sqrt(2), times sqrt(sample period). Vehicle
@@ -136,11 +140,36 @@ def noise_density(signal, period):
     return float(np.mean(discrete_std) * np.sqrt(period))
 
 
+def frame_time_spread(odometry_times, raw_times, first_raw_frame):
+    """Standard deviation (s) of raw minus odometry time, or infinity if raw frames run out."""
+    raw = raw_times[first_raw_frame:first_raw_frame + len(odometry_times)]
+    if first_raw_frame < 0 or len(raw) < len(odometry_times):
+        return np.inf
+    return float(np.std(raw - odometry_times))
+
+
+def check_first_raw_frame(camera_rows, raw_times, first_raw_frame):
+    """Stop if another raw frame nearby fits the odometry times better.
+
+    Both clocks tick at about 10 Hz, so a wrong start frame shifts the times by
+    a constant; only the jitter of the frame period gives it away.
+    """
+    odometry_times = np.array([t for t, _ in camera_rows]) * 1e-9
+    candidates = range(first_raw_frame - 5, first_raw_frame + 6)
+    spreads = {k: frame_time_spread(odometry_times, raw_times, k) for k in candidates}
+    best = min(spreads, key=spreads.get)
+    if best != first_raw_frame:
+        raise SystemExit(f'Raw frame {best} fits the odometry times better than {first_raw_frame} '
+                         f'({spreads[best] * 1e3:.3f} against {spreads[first_raw_frame] * 1e3:.3f} ms); '
+                         'check --first-raw-frame')
+    return spreads[first_raw_frame]
+
+
 # ------------------------------------------------------------------
 # Extrinsics
 # ------------------------------------------------------------------
 
-def camera2_from_imu(calib_dir):
+def camera_from_imu(calib_dir, camera='image_2'):
     imu_to_velo = read_calib(calib_dir / 'calib_imu_to_velo.txt')
     velo_to_cam = read_calib(calib_dir / 'calib_velo_to_cam.txt')
     cam_to_cam = read_calib(calib_dir / 'calib_cam_to_cam.txt')
@@ -149,11 +178,12 @@ def camera2_from_imu(calib_dir):
     T_cam0_velo = rigid(velo_to_cam['R'], velo_to_cam['T'])
     T_rect0_cam0 = rigid(cam_to_cam['R_rect_00'], np.zeros(3))
 
-    P2 = cam_to_cam['P_rect_02'].reshape(3, 4)
-    t2 = np.linalg.solve(P2[:, :3], P2[:, 3])
-    T_c2_rect0 = rigid(np.eye(3), t2)
+    # image_2 -> P_rect_02
+    projection = cam_to_cam['P_rect_0' + camera[-1]].reshape(3, 4)
+    offset = np.linalg.solve(projection[:, :3], projection[:, 3])
+    T_camera_rect0 = rigid(np.eye(3), offset)
 
-    return T_c2_rect0 @ T_rect0_cam0 @ T_cam0_velo @ T_velo_imu
+    return T_camera_rect0 @ T_rect0_cam0 @ T_cam0_velo @ T_velo_imu
 
 
 # ------------------------------------------------------------------
@@ -165,7 +195,7 @@ def format_matrix(matrix):
     return ',\n          '.join(rows)
 
 
-def imu_settings_block(T_b_c, densities, args):
+def imu_settings_block(T_b_c, camera, densities, args):
     gyro_noise, acc_noise = densities
     return f"""
 #--------------------------------------------------------------------------------------------
@@ -173,7 +203,7 @@ def imu_settings_block(T_b_c, densities, args):
 #--------------------------------------------------------------------------------------------
 # Images placed {args.image_delay * 1000:.1f} ms after their timestamps on the IMU clock
 # (applied to imu.csv; see the tool's docstring).
-# T_b_c1: camera (rectified image_2) -> body (OXTS: x forward, y left, z up).
+# T_b_c1: camera (rectified {camera}) -> body (OXTS: x forward, y left, z up).
 IMU.T_b_c1: !!opencv-matrix
    rows: 4
    cols: 4
@@ -205,9 +235,14 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--image-delay', type=float, required=True,
                         help='seconds each image lags its timestamp on the IMU clock')
+    parser.add_argument('--first-raw-frame', type=int, default=0,
+                        help='raw sync frame of odometry frame 0 (1100 for sequence 08)')
     parser.add_argument('--gyro-walk', type=float, default=1.9e-5)
     parser.add_argument('--acc-walk', type=float, default=3.0e-3)
     args = parser.parse_args()
+
+    camera = read_camera_csv(args.mono_dir / 'camera.csv')
+    camera_folder = Path(camera[0][1]).parent.name
 
     # IMU samples.
     oxts_times = read_kitti_timestamps(args.raw_dir / 'extract/oxts/timestamps.txt')
@@ -218,13 +253,14 @@ def main():
     times, samples, removed = clean_imu(oxts_times, np.hstack([gyro, accel]))
 
     sync_image_times = read_kitti_timestamps(args.raw_dir / 'sync/image_02/timestamps.txt')
+    time_spread = check_first_raw_frame(camera, sync_image_times, args.first_raw_frame)
+    sync_image_times = sync_image_times[args.first_raw_frame:]
     imu_ns = np.round((times - sync_image_times[0] - args.image_delay) * 1e9).astype(np.int64)
 
     period = float(np.median(np.diff(times)))
     densities = (noise_density(samples[:, :3], period), noise_density(samples[:, 3:], period))
 
     # Frames covered by IMU data.
-    camera = read_camera_csv(args.mono_dir / 'camera.csv')
     first_usable_ns = imu_ns[0] + int(period * 1e9)
     kept_frames = [(t, name) for t, name in camera if imu_ns[0] < t and first_usable_ns <= t <= imu_ns[-1]]
 
@@ -238,17 +274,19 @@ def main():
         for t, row in zip(imu_ns, samples):
             stream.write(f'{t},' + ','.join(f'{v:.9g}' for v in row) + '\n')
 
-    link((args.mono_dir / 'image_2').resolve(), args.output / 'image_2')
+    link((args.mono_dir / camera_folder).resolve(), args.output / camera_folder)
     link((args.mono_dir / 'groundtruth.txt').resolve(), args.output / 'groundtruth.txt')
 
-    T_b_c = np.linalg.inv(camera2_from_imu(args.calib_dir))
+    T_b_c = np.linalg.inv(camera_from_imu(args.calib_dir, camera_folder))
     settings = (args.mono_dir / 'settings.yaml').read_text()
-    (args.output / 'settings.yaml').write_text(settings.rstrip('\n') + '\n' + imu_settings_block(T_b_c, densities, args))
+    imu_block = imu_settings_block(T_b_c, camera_folder, densities, args)
+    (args.output / 'settings.yaml').write_text(settings.rstrip('\n') + '\n' + imu_block)
 
     steps_ms = np.diff(imu_ns) / 1e6
     print(f'IMU: {len(imu_ns)} samples kept, {removed} removed; period {period * 1e3:.2f} ms, '
           f'largest gap {steps_ms.max():.1f} ms')
-    print(f'Frames: {len(kept_frames)} of {len(camera)} kept, from {kept_frames[0][1]}')
+    print(f'Frames: {len(kept_frames)} of {len(camera)} kept, from {kept_frames[0][1]}; '
+          f'odometry and raw times agree to {time_spread * 1e3:.2f} ms (std)')
     print(f'Noise densities: gyro {densities[0]:.3e} rad/s/sqrt(Hz), accel {densities[1]:.3e} m/s^2/sqrt(Hz)')
     print('T_b_c1 (camera -> body):')
     print(np.array2string(T_b_c, precision=4, suppress_small=True))
