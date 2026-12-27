@@ -274,6 +274,23 @@ protected:
     // BA. The keyframes of a new map are always newer.
     double mdLastWindowedBAKeyFrame = -1.0;
 
+    // Project option (IMU.WindowedBAScaleDrift): how well the size of the
+    // newest part of the map is known. Each windowed BA leaves its relative
+    // standard deviation here, and the next one takes it as a prior, widened
+    // by the drift expected since. Any other change of the map clears it.
+    struct MapScaleKnowledge
+    {
+        Map* pMap = nullptr; // null = nothing known
+        int bigChangeIdx = 0;
+        double timestamp = 0.0;
+        double relativeSigma = 0.0;
+    };
+    MapScaleKnowledge mMapScaleKnowledge;
+
+    // Relative standard deviation of the map's size at the given time, or 0 if
+    // it is not known or the option is off.
+    double MapScaleSigma(Map* pMap, double timestamp) const;
+
     // Project option (IMU.InitScaleGate): the windowed visual-inertial BA on
     // the window of the first IMU initialization, starting from the
     // inertial-only estimate in mScale, mRwg. Returns true if its scale is

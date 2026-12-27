@@ -533,6 +533,19 @@ namespace ORB_SLAM3 {
         if(found){
             windowedBAUpdateKeyFrames_ = readParameter<int>(fSettings,"IMU.WindowedBAUpdateKeyFrames",found,false);
         }
+        // Standard deviation (m/s^2) of a zero-mean prior on the accelerometer
+        // bias in every window (default 0 = no prior).
+        readParameter<float>(fSettings,"IMU.WindowedBAAccBiasSigma",found,false);
+        if(found){
+            windowedBAAccBiasSigma_ = readParameter<float>(fSettings,"IMU.WindowedBAAccBiasSigma",found,false);
+        }
+        // Relative drift of the map's size expected from one window to the
+        // next. A window is then weighed against the size found by the windows
+        // before it (default 0 = every window decides alone).
+        readParameter<float>(fSettings,"IMU.WindowedBAScaleDrift",found,false);
+        if(found){
+            windowedBAScaleDrift_ = readParameter<float>(fSettings,"IMU.WindowedBAScaleDrift",found,false);
+        }
         // 1 = keep the map when tracking fails before the second inertial BA,
         // undo its IMU initialization and relocalize (default 0 = upstream reset).
         keepMapOnEarlyLoss_ = false;
@@ -826,6 +839,12 @@ namespace ORB_SLAM3 {
             if(settings.windowedBAUpdateKeyFrames_ > 0)
                 output << "\t-Windowed BA result goes to the newest " << settings.windowedBAUpdateKeyFrames_
                        << " keyframes" << endl;
+            if(settings.windowedBAAccBiasSigma_ > 0.f)
+                output << "\t-Windowed BA accelerometer bias prior: sigma " << settings.windowedBAAccBiasSigma_
+                       << " m/s^2" << endl;
+            if(settings.windowedBAScaleDrift_ > 0.f)
+                output << "\t-Windowed BA scale memory: relative drift " << settings.windowedBAScaleDrift_
+                       << " per window" << endl;
         }
 
         if(settings.sensor_ == System::RGBD || settings.sensor_ == System::IMU_RGBD){

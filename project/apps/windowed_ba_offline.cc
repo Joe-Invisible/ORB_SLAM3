@@ -42,6 +42,7 @@ void PrintUsage()
                  "  --inertial-huber D              Huber threshold, 0 = none (default 4.1134)\n"
                  "  --reject-outliers               second pass without visual outliers\n"
                  "  --acc-bias-sigma S              prior on the accelerometer bias in m/s^2, 0 = none (default)\n"
+                 "  --scale-sigma S                 relative prior on the size of the map, 0 = none (default)\n"
                  "  --fix-gravity                   hold gravity at the map's direction\n"
                  "  --last-seconds S                use only the newest S seconds of each window\n"
                  "  --trajectories DIR              write DIR/<window>.txt with the keyframe positions:\n"
@@ -74,6 +75,8 @@ Arguments ParseArguments(int argc, char** argv)
             arguments.solver.inertialHuber = value();
         else if (name == "--acc-bias-sigma")
             arguments.solver.accBiasSigma = value();
+        else if (name == "--scale-sigma")
+            arguments.solver.scaleSigma = value();
         else if (name == "--last-seconds")
             arguments.lastSeconds = value();
         else if (name == "--trajectories" && i + 1 < argc)

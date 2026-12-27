@@ -79,6 +79,24 @@ public:
     void linearizeOplus() override { _jacobianOplusXi.setIdentity(); }
 };
 
+// Prior on the logarithm of the scale, centred on scale 1. The Jacobian is the
+// identity because VertexScale is updated as scale * exp(delta).
+class EdgeScalePrior : public g2o::BaseUnaryEdge<1, double, VertexScale>
+{
+public:
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    bool read(std::istream&) override { return false; }
+    bool write(std::ostream&) const override { return false; }
+
+    void computeError() override
+    {
+        _error(0) = std::log(static_cast<const VertexScale*>(_vertices[0])->estimate());
+    }
+
+    void linearizeOplus() override { _jacobianOplusXi.setIdentity(); }
+};
+
 struct Graph
 {
     std::vector<VertexPose*> poses;
@@ -95,6 +113,7 @@ struct Graph
     std::vector<EdgeAccRW*> accWalkEdges;
     EdgeGaugeDistance* gaugeEdge = nullptr;
     EdgeAccBiasPrior* accBiasPrior = nullptr; // optional
+    EdgeScalePrior* scalePrior = nullptr;     // optional
 };
 
 template <typename Edge>
@@ -239,6 +258,15 @@ void AddAccBiasPrior(double sigma, g2o::SparseOptimizer& optimizer, Graph& graph
     edge->setInformation(Eigen::Matrix3d::Identity() / (sigma * sigma));
     optimizer.addEdge(edge);
     graph.accBiasPrior = edge;
+}
+
+void AddScalePrior(double sigma, g2o::SparseOptimizer& optimizer, Graph& graph)
+{
+    EdgeScalePrior* edge = new EdgeScalePrior();
+    edge->setVertex(0, graph.scale);
+    edge->setInformation(Eigen::Matrix<double, 1, 1>::Constant(1.0 / (sigma * sigma)));
+    optimizer.addEdge(edge);
+    graph.scalePrior = edge;
 }
 
 // Moves outlier observations to a level that is not optimized.
@@ -408,6 +436,8 @@ private:
 
         if (mGraph.accBiasPrior)
             AddTerm({{mGraph.accBiasPrior->vertex(0), identity}}, mGraph.accBiasPrior->information());
+        if (mGraph.scalePrior)
+            AddTerm({{mGraph.scale, Eigen::MatrixXd::Identity(1, 1)}}, mGraph.scalePrior->information());
 
         mGraph.gaugeEdge->linearizeOplus();
         AddTerm({{mGraph.gaugeEdge->vertex(0), mGraph.gaugeEdge->jacobian()}}, mGraph.gaugeEdge->information());
@@ -462,6 +492,8 @@ WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFra
     AddGaugeEdge(keyFrames, farthest, optimizer, graph);
     if (options.accBiasSigma > 0.0)
         AddAccBiasPrior(options.accBiasSigma, optimizer, graph);
+    if (options.scaleSigma > 0.0)
+        AddScalePrior(options.scaleSigma, optimizer, graph);
 
     optimizer.initializeOptimization();
     optimizer.computeActiveErrors();

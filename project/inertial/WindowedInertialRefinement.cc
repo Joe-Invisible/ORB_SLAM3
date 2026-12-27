@@ -9,6 +9,10 @@
 // With IMU.WindowedBAUpdateKeyFrames, only the newest keyframes take the result
 // and the older ones keep what they got when they were in the middle.
 //
+// At steady speed, a window hardly measures the scale and its factor can be far
+// off. With IMU.WindowedBAScaleDrift, it is weighed against what the windows
+// before it found, see LocalMapping::MapScaleKnowledge.
+//
 // The solver takes about a second. It runs in its own thread on copies, so that
 // Local Mapping goes on creating points. By the time it is done, local BA has
 // moved the window a little and new keyframes have followed it. The result is
@@ -250,6 +254,7 @@ struct LocalMapping::WindowedBAJob
     double timestamp = 0.0; // newest keyframe of the window
     float initTime = 0.f;   // mTinit at the start
     size_t numCutKFs = 0; // left out, on ground mapped before
+    double scalePrior = 0.0; // WindowedBAOptions::scaleSigma
     double solveMs = 0.0;
 
     // The solver overwrites the keyframes and points of the window. Local
@@ -285,6 +290,19 @@ void LocalMapping::DiscardWindowedBA()
 {
     if(mpWindowedBAJob)
         mpWindowedBAJob->bMapChanged = true;
+    mMapScaleKnowledge = MapScaleKnowledge();
+}
+
+double LocalMapping::MapScaleSigma(Map* pMap, double timestamp) const
+{
+    const MapScaleKnowledge& known = mMapScaleKnowledge;
+    const double drift = mpTracker->WindowedBAScaleDrift();
+    if(drift <= 0.0 || known.pMap != pMap || known.bigChangeIdx != pMap->GetLastBigChangeIdx())
+        return 0.0;
+
+    // The drift adds up like a random walk.
+    const double windowsSince = (timestamp - known.timestamp) / mpTracker->WindowedBAInterval();
+    return sqrt(known.relativeSigma * known.relativeSigma + drift * drift * windowsSince);
 }
 
 void LocalMapping::WaitForWindowedBA()
@@ -351,6 +369,9 @@ void LocalMapping::StartWindowedBA()
     // of the map, so the window-only correction always holds gravity.
     WindowedBAOptions options;
     options.fixGravity = mpTracker->WindowedBAFixGravity() || bWindowOnly;
+    options.accBiasSigma = mpTracker->WindowedBAAccBiasSigma();
+    options.scaleSigma = MapScaleSigma(pMap, pJob->timestamp);
+    pJob->scalePrior = options.scaleSigma;
 
     WindowedBAJob* pRunningJob = pJob.get(); // outlives the thread, see WindowedBAJob::result
     pJob->result = async(launch::async, [pRunningJob, options]()
@@ -415,6 +436,7 @@ void LocalMapping::FinishWindowedBA()
          << " obs=" << window.observations.size()
          << " scale=" << result.scale
          << " rel_sigma=" << result.relativeScaleSigma
+         << " scale_prior=" << pJob->scalePrior
          << " imu_chi2=" << result.imuChi2PerComponent
          << " gravity_deg=" << AngleDegrees(result.Rwg)
          << " ba=[" << window.keyFrames.back().accBias.transpose() << "]"
@@ -547,6 +569,10 @@ size_t LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAR
     }
 
     mdLastWindowedBAKeyFrame = job.timestamp;
+    mMapScaleKnowledge.pMap = isfinite(result.relativeScaleSigma) ? job.pMap : nullptr;
+    mMapScaleKnowledge.bigChangeIdx = job.bigChangeIdx;
+    mMapScaleKnowledge.timestamp = job.timestamp;
+    mMapScaleKnowledge.relativeSigma = result.relativeScaleSigma;
     job.pMap->IncreaseChangeIndex();
     return firstUpdated;
 }

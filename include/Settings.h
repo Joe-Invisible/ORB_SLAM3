@@ -106,6 +106,8 @@ namespace ORB_SLAM3 {
         float windowedBAInterval() {return windowedBAInterval_;}
         bool windowedBAFixGravity() {return windowedBAFixGravity_;}
         int windowedBAUpdateKeyFrames() {return windowedBAUpdateKeyFrames_;}
+        float windowedBAAccBiasSigma() {return windowedBAAccBiasSigma_;}
+        float windowedBAScaleDrift() {return windowedBAScaleDrift_;}
         bool keepMapOnEarlyLoss() {return keepMapOnEarlyLoss_;}
         bool initScaleGate() {return initScaleGate_;}
         float initMaxScaleSigma() {return initMaxScaleSigma_;}
@@ -235,6 +237,8 @@ namespace ORB_SLAM3 {
         float windowedBAInterval_ = 5.f;
         bool windowedBAFixGravity_ = false;
         int windowedBAUpdateKeyFrames_ = 0;
+        float windowedBAAccBiasSigma_ = 0.f;
+        float windowedBAScaleDrift_ = 0.f;
         bool keepMapOnEarlyLoss_ = false;
         bool initScaleGate_ = false;
         float initMaxScaleSigma_ = 0.1f;

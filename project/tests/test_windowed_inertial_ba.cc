@@ -399,6 +399,34 @@ void TestAccBiasPrior(GeometricCamera* camera)
     Require(unbiasedTight.second < unbiasedNone.second, "a correct prior should reduce the scale uncertainty");
 }
 
+// The scale prior should decide when the window says little about the scale
+// (constant velocity), and give way when the window measures it well.
+void TestScalePrior(GeometricCamera* camera)
+{
+    const auto solve = [&](const auto& motion, double sigma) {
+        ScenarioOptions scenarioOptions;
+        scenarioOptions.scale = 1.25;
+        Scenario scenario = MakeScenario(motion, scenarioOptions, camera, 8);
+        WindowedBAOptions options;
+        options.iterations = 20;
+        options.scaleSigma = sigma;
+        const WindowedBAResult result =
+            SolveWindowedInertialBA(scenario.keyFrames, scenario.points, scenario.observations, options);
+        Require(result.valid, "solver failed");
+        std::cout << "scale prior " << sigma << ": scale " << result.scale << ", relative sigma "
+                  << result.relativeScaleSigma << "\n";
+        return result;
+    };
+
+    const double sigma = 0.02;
+    const WindowedBAResult walking = solve(Walking(), sigma);
+    RequireNear(walking.scale / 1.25, 1.0, 0.02, "scale of a well measured window with a prior");
+
+    const WindowedBAResult constant = solve(ConstantVelocity(), sigma);
+    Require(constant.relativeScaleSigma <= sigma, "the prior should bound the scale uncertainty");
+    RequireNear(std::log(constant.scale), 0.0, 3 * sigma, "scale of a poorly measured window with a prior");
+}
+
 // With the map's gravity right, holding it fixed should keep Rwg at the
 // identity and still recover the scale and the accelerometer bias.
 void TestFixedGravity(GeometricCamera* camera)
@@ -474,6 +502,7 @@ int main()
         {"scale sigma is calibrated", TestScaleSigmaIsCalibrated},
         {"constant velocity is uncertain", TestConstantVelocityIsUncertain},
         {"accelerometer bias prior", TestAccBiasPrior},
+        {"scale prior", TestScalePrior},
         {"fixed gravity", TestFixedGravity},
         {"rejects unusable windows", TestRejectsUnusableWindows},
         {"file round trip", TestFileRoundTrip},

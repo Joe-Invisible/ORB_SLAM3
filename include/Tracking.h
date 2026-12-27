@@ -169,6 +169,8 @@ public:
     float WindowedBAInterval() const { return mfWindowedBAInterval; }
     bool WindowedBAFixGravity() const { return mbWindowedBAFixGravity; }
     int WindowedBAUpdateKeyFrames() const { return mnWindowedBAUpdateKeyFrames; }
+    float WindowedBAAccBiasSigma() const { return mfWindowedBAAccBiasSigma; }
+    float WindowedBAScaleDrift() const { return mfWindowedBAScaleDrift; }
 
     // Project option (IMU.KeepMapOnEarlyLoss): when tracking fails before the
     // second inertial BA, keep a map of at least kMinKeyFramesToKeep
@@ -475,6 +477,12 @@ protected:
     // Newest keyframes of a window that take its result in the window-only
     // mode, 0 = all of them (IMU.WindowedBAUpdateKeyFrames).
     int mnWindowedBAUpdateKeyFrames = 0;
+    // Prior on the accelerometer bias in every window in m/s^2, 0 = none
+    // (IMU.WindowedBAAccBiasSigma).
+    float mfWindowedBAAccBiasSigma = 0.f;
+    // Expected relative drift of the map's size from one window to the next,
+    // 0 = no memory of earlier windows (IMU.WindowedBAScaleDrift).
+    float mfWindowedBAScaleDrift = 0.f;
     std::string msWindowedBAExportDirectory; // empty = no export
 
     // Project option: see KeepMapOnEarlyLoss(). A rollback decided while the

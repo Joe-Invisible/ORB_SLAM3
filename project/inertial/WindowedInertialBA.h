@@ -84,6 +84,12 @@ struct WindowedBAOptions
     // 0 = no prior.
     double accBiasSigma = 0.0;
 
+    // Relative standard deviation of the size the map already has: a prior on
+    // the logarithm of `scale`, centred on scale 1. At steady speed the window
+    // says little about the scale, and what earlier windows found should then
+    // stand. 0 = no prior.
+    double scaleSigma = 0.0;
+
     // Hold gravity at the map's direction, (0, 0, -g) in the visual frame,
     // instead of estimating it. Rwg is then the identity.
     bool fixGravity = false;
