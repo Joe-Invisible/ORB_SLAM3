@@ -33,6 +33,32 @@
 namespace ORB_SLAM3
 {
 
+namespace
+{
+
+// Project fix: removes pitch and roll from the correction of a loop or a merge,
+// because an inertial map knows them from gravity. The camera keeps the
+// position that the correction gives it.
+//
+// Upstream kept the translation of the correction instead. That turns the
+// correction about the origin of the map: 600 m away, 0.5 degrees of removed
+// tilt moved the camera by 6 m, too far to find the matches of the old map.
+//
+// correction: from the coordinates of cameraPosition to the other ones.
+g2o::Sim3 KeepOnlyYaw(const g2o::Sim3& correction, const Eigen::Vector3d& cameraPosition)
+{
+    Eigen::Vector3d phi = LogSO3(correction.rotation().toRotationMatrix());
+    phi(0) = 0;
+    phi(1) = 0;
+    const Eigen::Matrix3d yawRotation = ExpSO3(phi);
+
+    const Eigen::Vector3d correctedPosition = correction.map(cameraPosition);
+    const Eigen::Vector3d translation = correctedPosition - yawRotation * cameraPosition;
+    return g2o::Sim3(yawRotation, translation, 1.0);
+}
+
+} // namespace
+
 LoopClosing::LoopClosing(Atlas *pAtlas, KeyFrameDatabase *pDB, ORBVocabulary *pVoc, const bool bFixScale, const bool bActiveLC):
     mbResetRequested(false), mbResetActiveMapRequested(false), mbFinishRequested(false), mbFinished(true), mpAtlas(pAtlas),
     mpKeyFrameDB(pDB), mpORBVocabulary(pVoc), mpMatchedKF(NULL), mLastLoopKFid(0), mbRunningGBA(false), mbFinishedGBA(true),
@@ -157,10 +183,7 @@ void LoopClosing::Run()
                             if ((mpTracker->mSensor==System::IMU_MONOCULAR || mpTracker->mSensor==System::IMU_STEREO || mpTracker->mSensor==System::IMU_RGBD) &&
                                    mpCurrentKF->GetMap()->GetIniertialBA1())
                             {
-                                Eigen::Vector3d phi = LogSO3(mSold_new.rotation().toRotationMatrix());
-                                phi(0)=0;
-                                phi(1)=0;
-                                mSold_new = g2o::Sim3(ExpSO3(phi),mSold_new.translation(),1.0);
+                                mSold_new = KeepOnlyYaw(mSold_new, gScw1.inverse().translation());
                             }
                         }
 
@@ -246,9 +269,7 @@ void LoopClosing::Run()
                                 if ((mpTracker->mSensor==System::IMU_MONOCULAR ||mpTracker->mSensor==System::IMU_STEREO || mpTracker->mSensor==System::IMU_RGBD) &&
                                         mpCurrentKF->GetMap()->GetIniertialBA2())
                                 {
-                                    phi(0)=0;
-                                    phi(1)=0;
-                                    g2oSww_new = g2o::Sim3(ExpSO3(phi),g2oSww_new.translation(),1.0);
+                                    g2oSww_new = KeepOnlyYaw(g2oSww_new, mg2oLoopScw.inverse().translation());
                                     mg2oLoopScw = g2oTwc.inverse()*g2oSww_new;
                                 }
                             }
