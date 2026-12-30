@@ -286,10 +286,11 @@ result worse: 51 m error with loops and 17 m without (medians of three runs).
 
 **Cause.** With an IMU, gravity fixes the tilt of the map. Upstream therefore
 removes pitch and roll from a loop correction and keeps only the heading. It
-leaves the translation unchanged, but the translation belongs to the full
-rotation. As a result, the removed tilt acts like a rotation about the map
-origin. Its effect grows with distance: 0.5 deg at 600 m moves the camera by
-about 5 m. The matches with the old part of the map are then lost.
+leaves the translation unchanged, but the translation was calculated to also
+compensate for the pitch and roll. As a result, the removed tilt acts like a
+rotation about the map origin. Its effect grows with distance: 0.5 deg at 600 m
+moves the camera by about 5 m. The matches with the old part of the map are then
+lost.
 
 **Fix.** `KeepOnlyYaw()` removes pitch and roll but keeps the corrected camera
 position. It is used for loops and merges.
