@@ -136,27 +136,47 @@ bool KeyFramesAfterWindow(const Window& window, KeyFrame* pNewestKF, vector<KeyF
     return false;
 }
 
-// Share of the keyframe's points that keyframes up to lastOlderId see as well.
-double OlderMapShare(KeyFrame* pKF, long unsigned int lastOlderId)
+// True if the point was seen by a keyframe up to lastOlderId, then by none for
+// at least minGap keyframes, and then again up to the keyframe pKF.
+//
+// The gap tells a road driven again from a hill on the horizon: both were seen
+// long ago, but the hill has stayed in view ever since.
+bool IsSeenAgain(MapPoint* pMP, KeyFrame* pKF, long unsigned int lastOlderId, long unsigned int minGap)
+{
+    vector<long unsigned int> observerIds;
+    for(const auto& observation : pMP->GetObservations())
+    {
+        if(observation.first->mnId <= pKF->mnId)
+            observerIds.push_back(observation.first->mnId);
+    }
+    sort(observerIds.begin(), observerIds.end());
+
+    for(size_t i = 1; i < observerIds.size(); ++i)
+    {
+        const long unsigned int previousId = observerIds[i - 1];
+        if(previousId > lastOlderId)
+            break;
+        if(observerIds[i] - previousId >= minGap)
+            return true;
+    }
+    return false;
+}
+
+// Share of the keyframe's points that were mapped on an earlier visit.
+double OlderMapShare(KeyFrame* pKF, long unsigned int lastOlderId, long unsigned int minGap)
 {
     size_t numPoints = 0;
-    size_t seenBefore = 0;
+    size_t numSeenAgain = 0;
     for(MapPoint* pMP : pKF->GetMapPointMatches())
     {
         if(!pMP || pMP->isBad())
             continue;
 
         ++numPoints;
-        for(const auto& observation : pMP->GetObservations())
-        {
-            if(observation.first->mnId <= lastOlderId)
-            {
-                ++seenBefore;
-                break;
-            }
-        }
+        if(IsSeenAgain(pMP, pKF, lastOlderId, minGap))
+            ++numSeenAgain;
     }
-    return numPoints == 0 ? 1.0 : static_cast<double>(seenBefore) / numPoints;
+    return numPoints == 0 ? 1.0 : static_cast<double>(numSeenAgain) / numPoints;
 }
 
 // Number of keyframes at the start of the window up to the last one on ground
@@ -164,7 +184,8 @@ double OlderMapShare(KeyFrame* pKF, long unsigned int lastOlderId)
 // map and have its scale: rescaling them alone would tear the two apart.
 //
 // Driving on, the first keyframes of a window also share points with the ones
-// just before it. An earlier visit therefore has to be half a window older.
+// just before it. An earlier visit therefore has to be half a window older, and
+// its points have to have been out of view for as long.
 size_t KeyFramesOnOlderMap(const vector<KeyFrame*>& vpKFs)
 {
     const long unsigned int firstId = vpKFs.front()->mnId;
@@ -177,7 +198,7 @@ size_t KeyFramesOnOlderMap(const vector<KeyFrame*>& vpKFs)
             break;
 
         const long unsigned int lastOlderId = min(firstId - 1, pKF->mnId - halfWindow);
-        if(OlderMapShare(pKF, lastOlderId) > kMaxOlderMapShare)
+        if(OlderMapShare(pKF, lastOlderId, halfWindow) > kMaxOlderMapShare)
             return i;
     }
     return 0;
