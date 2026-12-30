@@ -14,7 +14,7 @@ runtime/Atlas fixes. Project applications and utilities live here:
 | `config/` | iRTSP, SensorLog and older monocular configurations |
 | `analysis/` | Benchmark scripts and person-feature analysis |
 | `legacy/monocular_live/` | Earlier monocular RTSP runner, retained for compatibility |
-| `docs/` | Acquisition, replay, calibration and research context documentation |
+| `docs/` | Acquisition, replay, calibration and research context documentation; [upstream bug fixes and project additions](docs/UPSTREAM_FIXES_AND_ADDITIONS.md) |
 
 From the repository root:
 
