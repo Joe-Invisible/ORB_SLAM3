@@ -1,0 +1,66 @@
+#!/bin/bash
+#PBS -N build_orbslam
+#PBS -q normal
+#PBS -l select=1:ncpus=16:mem=64gb
+#PBS -l walltime=01:00:00
+#PBS -j oe
+
+# Compiles ORB-SLAM3 inside the container, on a compute node.
+#
+# Submit from project/hpc/nscc:
+#   qsub -P personal-<nscc-userid> build_orbslam.pbs
+#
+# On the first run it also converts the Docker archive into a Singularity image.
+
+set -eo pipefail
+
+SLAM_ROOT="$HOME/slam"
+SOURCE="$SLAM_ROOT/ORB_SLAM3"
+IMAGE="$SLAM_ROOT/containers/orbslam-deps.sif"
+ARCHIVE="$SLAM_ROOT/containers/orbslam-deps.tar"
+JOBS=16
+
+module load singularity/4.3.1
+
+if [ ! -f "$IMAGE" ]; then
+    # The default cache and temporary folders are too small for images.
+    export SINGULARITY_CACHEDIR="$HOME/scratch/singularity/cache"
+    export SINGULARITY_TMPDIR="$HOME/scratch/singularity/tmp"
+    mkdir -p "$SINGULARITY_CACHEDIR" "$SINGULARITY_TMPDIR"
+
+    singularity build "$IMAGE" "docker-archive:$ARCHIVE"
+fi
+
+echo "Node: $(hostname)"
+lscpu | grep 'Model name'
+
+in_container() {
+    singularity exec --cleanenv "$IMAGE" "$@"
+}
+
+# All libraries must use the same C++ standard as ORB-SLAM3. Mixing C++14 and
+# C++17 changes how Eigen memory is allocated and aborts in the first BA.
+in_container cmake \
+    -S "$SOURCE/Thirdparty/DBoW2" \
+    -B "$SOURCE/Thirdparty/DBoW2/build" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_FLAGS=-std=c++14
+in_container cmake --build "$SOURCE/Thirdparty/DBoW2/build" -j "$JOBS"
+
+if [ ! -f "$SOURCE/Vocabulary/ORBvoc.txt" ]; then
+    tar -xf "$SOURCE/Vocabulary/ORBvoc.txt.tar.gz" -C "$SOURCE/Vocabulary"
+fi
+
+in_container cmake \
+    -S "$SOURCE" \
+    -B "$SOURCE/build" \
+    -DCMAKE_BUILD_TYPE=Release
+
+# ORB-SLAM3 links g2o by file name, so g2o has to be finished first.
+in_container cmake --build "$SOURCE/build" --target g2o -j "$JOBS"
+in_container cmake --build "$SOURCE/build" --target orbslam_dataset_player -j "$JOBS"
+
+in_container ldd "$SOURCE/project/apps/orbslam_dataset_player" \
+    | grep 'not found' && exit 1
+
+echo "Build finished in $SECONDS s"

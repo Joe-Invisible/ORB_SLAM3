@@ -1,0 +1,64 @@
+#!/bin/bash
+#PBS -N kitti
+#PBS -q normal
+#PBS -l select=1:ncpus=8:mem=16gb
+#PBS -l walltime=00:20:00
+#PBS -j oe
+
+# Runs one KITTI sequence, monocular-inertial, in real time and without viewer.
+#
+# Submit from project/hpc/nscc:
+#   qsub -P personal-<nscc-userid> -v SEQUENCE=06,RUN=1 run_kitti.pbs
+#
+# Results depend on how busy the machine is, so compare them only with other
+# runs made here with the same number of cores.
+
+set -eo pipefail
+
+SEQUENCE="${SEQUENCE:-06}"
+RUN="${RUN:-1}"
+LABEL="${LABEL:-nscc}"
+
+SLAM_ROOT="$HOME/slam"
+SOURCE="$SLAM_ROOT/ORB_SLAM3"
+IMAGE="$SLAM_ROOT/containers/orbslam-deps.sif"
+DATASET="$SLAM_ROOT/datasets/kitti_ready_imu_gray/$SEQUENCE"
+OUTPUT="$SLAM_ROOT/experiment_results/nscc/${LABEL}_${SEQUENCE}_run${RUN}"
+
+# Drives 00-02 were recorded with another calibration.
+case "$SEQUENCE" in
+    00|01|02) SETTINGS="$SOURCE/project/config/kitti_mono_imu_gray/settings_2011_10_03.yaml" ;;
+    *)        SETTINGS="$SOURCE/project/config/kitti_mono_imu_gray/settings.yaml" ;;
+esac
+
+if [ -e "$OUTPUT/console.log" ]; then
+    echo "$OUTPUT already holds a run. Choose another RUN or LABEL."
+    exit 1
+fi
+mkdir -p "$OUTPUT"
+cd "$OUTPUT"
+
+# Record what is needed to repeat the run.
+{
+    echo "job: $PBS_JOBID"
+    echo "node: $(hostname)"
+    echo "cpu: $(lscpu | sed -n 's/^Model name: *//p')"
+    echo "cores: $(nproc)"
+    echo "settings: $SETTINGS"
+    cat "$SOURCE/SOURCE_VERSION.txt"
+} > run_info.txt
+
+module load singularity/4.3.1
+
+singularity exec --cleanenv "$IMAGE" \
+    "$SOURCE/project/apps/orbslam_dataset_player" \
+    "$SOURCE/Vocabulary/ORBvoc.txt" \
+    "$SETTINGS" \
+    "$DATASET" \
+    --sensor mono-imu \
+    --absolute-timestamps \
+    --no-viewer \
+    --output-dir "$OUTPUT" \
+    > console.log 2>&1
+
+echo "Run finished in $SECONDS s: $OUTPUT"
