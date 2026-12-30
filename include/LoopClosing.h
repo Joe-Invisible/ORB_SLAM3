@@ -58,6 +58,9 @@ public:
 
     void SetLocalMapper(LocalMapping* pLocalMapper);
 
+    // Call before Run(). See Optimizer::OptimizeEssentialGraph4DoF.
+    void SetHeadingInformation(double headingInformation) {mHeadingInformation = headingInformation;}
+
     // Main function
     void Run();
 
@@ -239,6 +242,9 @@ protected:
 
     // To (de)activate LC
     bool mbActiveLC = true;
+
+    // 0 = weights of upstream
+    double mHeadingInformation = 0.0;
 
 #ifdef REGISTER_LOOP
     string mstrFolderLoop;

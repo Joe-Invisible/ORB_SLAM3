@@ -99,3 +99,8 @@ IMU.WindowedBAInterval: 5.0
 # Only the newest 50 keyframes of each window take the BA result (0 = all).
 # The older half keeps its size, which stops the map from becoming too large.
 IMU.WindowedBAUpdateKeyFrames: 50
+
+# Project option: weight of the rotation in the pose graph that spreads a loop
+# correction over the map, in 1/rad^2 (0 = upstream weights, 1e3). With the small
+# upstream value, a loop at the end of a long drive bends the whole road.
+LoopClosing.HeadingInformation: 1.0e5

@@ -87,10 +87,17 @@ public:
                                        vector<KeyFrame*> &vpNonFixedKFs, vector<MapPoint*> &vpNonCorrectedMPs);
 
     // For inertial loopclosing
+    //
+    // Project option: headingInformation is the weight of the rotation between
+    // two keyframes, in 1/rad^2. Their distance has the weight 1/m^2. With a
+    // small value, a loop is closed by bending the road, which costs little
+    // when spread over many keyframes. With 1e5, 0.18 degrees count like 1 m.
+    // 0 keeps the weights of upstream (1e3).
     void static OptimizeEssentialGraph4DoF(Map* pMap, KeyFrame* pLoopKF, KeyFrame* pCurKF,
                                        const LoopClosing::KeyFrameAndPose &NonCorrectedSim3,
                                        const LoopClosing::KeyFrameAndPose &CorrectedSim3,
-                                       const map<KeyFrame *, set<KeyFrame *> > &LoopConnections);
+                                       const map<KeyFrame *, set<KeyFrame *> > &LoopConnections,
+                                       double headingInformation = 0.0);
 
 
     // if bFixScale is true, optimize SE3 (stereo,rgbd), Sim3 otherwise (mono) (NEW)

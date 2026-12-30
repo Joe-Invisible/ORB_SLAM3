@@ -147,6 +147,9 @@ namespace ORB_SLAM3 {
 
         float thFarPoints() {return thFarPoints_;}
 
+        // 0 = upstream weights, see Optimizer::OptimizeEssentialGraph4DoF
+        float loopHeadingInformation() {return loopHeadingInformation_;}
+
         cv::Mat M1l() {return M1l_;}
         cv::Mat M2l() {return M2l_;}
         cv::Mat M1r() {return M1r_;}
@@ -287,6 +290,7 @@ namespace ORB_SLAM3 {
          * Other stuff
          */
         float thFarPoints_;
+        float loopHeadingInformation_ = 0.f;
 
     };
 };

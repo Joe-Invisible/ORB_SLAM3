@@ -672,6 +672,12 @@ namespace ORB_SLAM3 {
         bool found;
 
         thFarPoints_ = readParameter<float>(fSettings,"System.thFarPoints",found,false);
+
+        // Project option: weight of the rotation in the pose graph that spreads
+        // a loop correction over an inertial map (default: upstream, 1e3).
+        const float headingInformation = readParameter<float>(fSettings,"LoopClosing.HeadingInformation",found,false);
+        if(found)
+            loopHeadingInformation_ = headingInformation;
     }
 
     void Settings::precomputeRectificationMaps() {
@@ -856,6 +862,8 @@ namespace ORB_SLAM3 {
         output << "\t-ORB number of scales: " << settings.nLevels_ << endl;
         output << "\t-Initial FAST threshold: " << settings.initThFAST_ << endl;
         output << "\t-Min FAST threshold: " << settings.minThFAST_ << endl;
+        if(settings.loopHeadingInformation_ > 0.f)
+            output << "\t-Loop correction of inertial maps, rotation information: " << settings.loopHeadingInformation_ << endl;
 
         return output;
     }

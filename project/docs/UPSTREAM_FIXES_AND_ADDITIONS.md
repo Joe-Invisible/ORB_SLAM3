@@ -73,8 +73,9 @@ one table: different tables may use another camera, build or machine load.
 | 2.6 | Scale check at the IMU start | Masked 06: 106-145 m to about 3 m | `IMU.InitScaleGate` |
 | 2.7 | Rejecting points on people | Bonn: up to 0.93 m to 0.03 m | player option |
 | 2.8 | Object tracking with depth | 43 tracks to 8 | player option |
+| 2.9 | Heavier heading weight in the loop correction | 4Seasons countryside: 111 m to 28 m | `LoopClosing.HeadingInformation` |
 
-2.1 to 2.5 together form the current best KITTI settings,
+2.1 to 2.5 and 2.9 together form the current best KITTI settings,
 `project/config/kitti_mono_imu_gray/settings.yaml`.
 
 ---
@@ -620,10 +621,43 @@ influence the camera trajectory.
 
 **Evidence:** `object_tracking_20261215`, `object_tracking_gaussian_20261218`.
 
+## 2.9 Heavier heading weight in the loop correction
+
+**Setting:** `LoopClosing.HeadingInformation: 1.0e5` (1/rad²; default 0 =
+upstream weights, 1e3).
+
+**Problem.** A loop closure spreads its correction over the whole map with a pose
+graph. Each edge keeps the distance and the heading between two keyframes. With
+upstream's weights, a small change of heading at many keyframes costs very
+little, so the graph closes the loop by bending the road. On the 4Seasons drive
+`countryside_1` (6.6 km, one loop at the end), this raised the error of the map
+from 63 to 106 m.
+
+**Solution.** The rotation gets 100 times more weight: 0.18 deg now count like
+1 m. The drift is then spread over the distances.
+
+**Result.** Three runs each, both versions with fix 1.7 and the pause rule of 2.3:
+
+| 4Seasons drive | Upstream weight | 1e5 |
+|---|---|---|
+| countryside_1 | 98, 111, 111 m | 25.6, 27.7, 31.2 m |
+| office_loop_1 | 5.9, 8.8, 49.9 m | 5.4, 7.5, 10.0 m |
+| neighborhood_1 | 3.7, 4.8, 5.1 m | 3.3, 5.0, 6.1 m |
+
+KITTI 00, 02, 05, 06, 07 and 09 stay in their earlier range: t_rel 0.43-0.83 %,
+8 of 8 runs good. The solver still converges within upstream's 20 iterations.
+
+**Limits.** The value was chosen offline on a map of `countryside_1`, the drive
+that gains most. Another long drive with a late loop has not been tested. The
+option applies to all inertial modes, but only monocular-inertial was tested.
+
+**Evidence:** `heading_weight_20261230`, `loop_bend_20261229`.
+
 ## Overall result
 
-KITTI with the best settings and all fixes of this document. Five
-runs per sequence on the NSCC cluster, 29 December (`nscc_baseline_20261229`):
+KITTI with settings 2.1 to 2.5 and all fixes of this document, before the heading
+weight (2.9). Five runs per sequence on the NSCC cluster, 29 December
+(`nscc_baseline_20261229`):
 
 | Sequence | t_rel median (range), % | Position error median, m | Good runs |
 |---|---|---|---|
@@ -670,16 +704,13 @@ These options exist in the code and are off by default.
 - **Crash in `Sophus::SO3::exp`** with invalid numbers. It is rare and also occurs
   without filtering (2 of 9 runs on OpenLORIS `cafe1-2`). Suspected cause:
   division by zero in `src/Sim3Solver.cc:367`. Not confirmed.
-- **Loops bend a long map.** On `countryside_1`, the only loop raises the error
-  from 63 to 106 m. The pose graph gives heading too little weight, so it bends
-  the road to close the loop. In an offline copy, a weight 100 times larger gives
-  20 m. Not built into the system.
 - **Map shrinking at the image border**, see 2.4.
 
 ## In the project
 
 - `office_loop_1`: after the loop, the car can lose the old road on a straight at
-  about 360 s. The windowed BA then stays paused. Cause unknown.
+  about 360 s. The windowed BA then stays paused. Cause unknown. It did not happen
+  in the three runs with the heading weight (2.9), which is too few to be sure.
 - `office_loop_1` starts late, after 21-105 s.
 - KITTI 06 often starts only at 7-10 s since the IMU gap fix. Cause unknown.
 - The pause rule and `KeepOnlyYaw()` have no unit tests.
