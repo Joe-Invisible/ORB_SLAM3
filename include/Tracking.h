@@ -172,6 +172,7 @@ public:
     float WindowedBAAccBiasSigma() const { return mfWindowedBAAccBiasSigma; }
     float WindowedBAScaleDrift() const { return mfWindowedBAScaleDrift; }
     float WindowedBAMaxScaleSigma() const { return mfWindowedBAMaxScaleSigma; }
+    bool WindowedBARedoShortWindows() const { return mbWindowedBARedoShortWindows; }
 
     // Project option (IMU.KeepMapOnEarlyLoss): when tracking fails before the
     // second inertial BA, keep a map of at least kMinKeyFramesToKeep
@@ -494,6 +495,10 @@ protected:
     // Largest relative standard deviation of the scale with which a window is
     // still applied, 0 = no limit (IMU.WindowedBAMaxScaleSigma).
     float mfWindowedBAMaxScaleSigma = 0.f;
+    // Results of windows shorter than mnWindowedBAKeyFrames are provisional:
+    // later windows correct the same keyframes again, up to and including the
+    // first full window (IMU.WindowedBARedoShortWindows).
+    bool mbWindowedBARedoShortWindows = false;
     std::string msWindowedBAExportDirectory; // empty = no export
 
     // Project option: see KeepMapOnEarlyLoss(). A rollback decided while the

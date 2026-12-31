@@ -109,6 +109,7 @@ namespace ORB_SLAM3 {
         float windowedBAAccBiasSigma() {return windowedBAAccBiasSigma_;}
         float windowedBAScaleDrift() {return windowedBAScaleDrift_;}
         float windowedBAMaxScaleSigma() {return windowedBAMaxScaleSigma_;}
+        bool windowedBARedoShortWindows() {return windowedBARedoShortWindows_;}
         bool keepMapOnEarlyLoss() {return keepMapOnEarlyLoss_;}
         bool initScaleGate() {return initScaleGate_;}
         float initMaxScaleSigma() {return initMaxScaleSigma_;}
@@ -244,10 +245,11 @@ namespace ORB_SLAM3 {
         int windowedBAUpdateKeyFrames_ = 0;
         float windowedBAAccBiasSigma_ = 0.f;
         float windowedBAScaleDrift_ = 0.f;
+        float windowedBAMaxScaleSigma_ = 0.f;
+        bool windowedBARedoShortWindows_ = false;
         bool keepMapOnEarlyLoss_ = false;
         bool initScaleGate_ = false;
         float initMaxScaleSigma_ = 0.1f;
-        float windowedBAMaxScaleSigma_ = 0.f;
         float initGateWindow_ = 10.f;
         float initGateInterval_ = 1.f;
         float initMaxImuChi2_ = 0.f;

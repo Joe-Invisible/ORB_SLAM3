@@ -632,8 +632,9 @@ void Tracking::newParameterLoader(Settings *settings) {
     mnWindowedBAUpdateKeyFrames = settings->windowedBAUpdateKeyFrames();
     mfWindowedBAAccBiasSigma = settings->windowedBAAccBiasSigma();
     mfWindowedBAScaleDrift = settings->windowedBAScaleDrift();
-    mbKeepMapOnEarlyLoss = settings->keepMapOnEarlyLoss();
     mfWindowedBAMaxScaleSigma = settings->windowedBAMaxScaleSigma();
+    mbWindowedBARedoShortWindows = settings->windowedBARedoShortWindows();
+    mbKeepMapOnEarlyLoss = settings->keepMapOnEarlyLoss();
     if(mbKeepMapOnEarlyLoss)
         cout << "Keep map on early tracking loss: on" << endl;
     mbInitScaleGate = settings->initScaleGate();
@@ -1491,10 +1492,13 @@ bool Tracking::ParseIMUParamFile(cv::FileStorage &fSettings)
     node = fSettings["IMU.WindowedBAScaleDrift"];
     if(!node.empty() && node.isReal())
         mfWindowedBAScaleDrift = node.real();
-    node = fSettings["IMU.WindowedBAExportDirectory"];
     node = fSettings["IMU.WindowedBAMaxScaleSigma"];
     if(!node.empty() && node.isReal())
         mfWindowedBAMaxScaleSigma = node.real();
+    node = fSettings["IMU.WindowedBARedoShortWindows"];
+    if(!node.empty() && node.isInt())
+        mbWindowedBARedoShortWindows = node.operator int() != 0;
+    node = fSettings["IMU.WindowedBAExportDirectory"];
     if(!node.empty() && node.isString())
         msWindowedBAExportDirectory = node.string();
     if(mnWindowedBA > 0)

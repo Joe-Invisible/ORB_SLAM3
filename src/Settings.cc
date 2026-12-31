@@ -552,6 +552,14 @@ namespace ORB_SLAM3 {
         if(found){
             windowedBAMaxScaleSigma_ = readParameter<float>(fSettings,"IMU.WindowedBAMaxScaleSigma",found,false);
         }
+        // 1 = the result of a window that is still short, e.g. after a pause,
+        // is provisional: the next windows correct its keyframes again
+        // (default 0 = only the newest WindowedBAUpdateKeyFrames).
+        windowedBARedoShortWindows_ = false;
+        readParameter<int>(fSettings,"IMU.WindowedBARedoShortWindows",found,false);
+        if(found){
+            windowedBARedoShortWindows_ = readParameter<int>(fSettings,"IMU.WindowedBARedoShortWindows",found,false) != 0;
+        }
         // 1 = keep the map when tracking fails before the second inertial BA,
         // undo its IMU initialization and relocalize (default 0 = upstream reset).
         keepMapOnEarlyLoss_ = false;
@@ -864,6 +872,11 @@ namespace ORB_SLAM3 {
             if(settings.windowedBAScaleDrift_ > 0.f)
                 output << "\t-Windowed BA scale memory: relative drift " << settings.windowedBAScaleDrift_
                        << " per window" << endl;
+            if(settings.windowedBAMaxScaleSigma_ > 0.f)
+                output << "\t-Windowed BA results are skipped above a relative scale sigma of "
+                       << settings.windowedBAMaxScaleSigma_ << endl;
+            if(settings.windowedBARedoShortWindows_)
+                output << "\t-Windowed BA results of short windows are provisional" << endl;
         }
 
         if(settings.sensor_ == System::RGBD || settings.sensor_ == System::IMU_RGBD){
@@ -871,9 +884,6 @@ namespace ORB_SLAM3 {
         }
 
         output << "\t-Features per image: " << settings.nFeatures_ << endl;
-            if(settings.windowedBAMaxScaleSigma_ > 0.f)
-                output << "\t-Windowed BA results are skipped above a relative scale sigma of "
-                       << settings.windowedBAMaxScaleSigma_ << endl;
         output << "\t-ORB scale factor: " << settings.scaleFactor_ << endl;
         output << "\t-ORB number of scales: " << settings.nLevels_ << endl;
         output << "\t-Initial FAST threshold: " << settings.initThFAST_ << endl;

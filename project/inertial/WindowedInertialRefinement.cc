@@ -16,6 +16,11 @@
 // limit is skipped entirely: the map then keeps its scale until a later window
 // measures it better.
 //
+// After a pause on road that was mapped before, the first windows are short and
+// measure the scale poorly. With IMU.WindowedBARedoShortWindows, their result is
+// provisional: the next windows correct the same keyframes again, up to and
+// including the first full window.
+//
 // The solver takes about a second. It runs in its own thread on copies, so that
 // Local Mapping goes on creating points. By the time it is done, local BA has
 // moved the window a little and new keyframes have followed it. The result is
@@ -595,7 +600,12 @@ size_t LocalMapping::ApplyWindowedBA(const WindowedBAJob& job, const WindowedBAR
         mpTracker->UpdateFrameIMU(scale, pNewestKF->GetImuBias(), pNewestKF);
     }
 
-    mdLastWindowedBAKeyFrame = job.timestamp;
+    // Keyframes newer than this time take the result of the next window. A short
+    // window measures the scale poorly, so its keyframes may stay among them.
+    const bool bShortWindow = window.vpKFs.size() < static_cast<size_t>(mpTracker->WindowedBAKeyFrames());
+    const bool bProvisional = bShortWindow && mpTracker->WindowedBARedoShortWindows();
+    if(!bProvisional)
+        mdLastWindowedBAKeyFrame = job.timestamp;
     mMapScaleKnowledge.pMap = isfinite(result.relativeScaleSigma) ? job.pMap : nullptr;
     mMapScaleKnowledge.bigChangeIdx = job.bigChangeIdx;
     mMapScaleKnowledge.timestamp = job.timestamp;
