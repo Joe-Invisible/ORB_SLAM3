@@ -1,13 +1,13 @@
 # Upstream bug fixes and project additions
 
-State of 30 December 2026, branch `experiment/vi-init-scale`.
+State of 1 January 2027, branch `experiment/vi-init-scale`.
 
 This document covers two things:
 
 1. **Bugs in upstream ORB-SLAM3** that this project found, how each was fixed, and what evidence supports the fix.
 2. **Project additions** that gave a clear improvement, with their settings, gains and costs.
 
-It ends with the options that did not help and the problems that remain open.
+It also reports how well the system works at present and where it can be used. It ends with the options that did not help and the problems that remain open.
 
 ## How to read this document
 
@@ -67,6 +67,129 @@ Runs are in real time and differ from each other. Compare numbers only within on
 | 2.9 | Heavier heading weight in the loop correction | 4Seasons countryside: 111 m to 28 m | `LoopClosing.HeadingInformation` |
 
 2.1 to 2.5 and 2.9 together form the current best KITTI settings, `project/config/kitti_mono_imu_gray/settings.yaml`.
+
+---
+
+# Current performance and suitability
+
+Measured on 1 January 2027 with the current code, one camera and an IMU, in real time. "Present settings" means `project/config/kitti_mono_imu_gray/settings.yaml`, or the same options with the calibration of the other dataset.
+
+## In short
+
+| Use | Verdict | Expected error |
+|---|---|---|
+| Car, normal roads with turns and speed changes | Usable | 0.5-1.3 % drift (KITTI), median 2-11 m after 2-4 km (4Seasons) |
+| Car, long country road | Limited | 24-44 m after 6.6 km |
+| Car at steady speed (motorway, short straight drives) | Not usable where metric size matters | 8-9 % drift |
+| Wet or dirty windscreen | Not usable | The map breaks |
+| Indoor room, hand-held | Good | About 1 cm |
+| Indoor corridor with a phone | Unproven | Size about right, tracking not reliable (older code) |
+| Many or large moving objects close by, one camera and IMU | Not usable without masks | 2-12 m instead of 0.1 m |
+| People in a room, RGB-D camera with masks | Good | 2-4 cm |
+
+**For the project:** the visual-inertial base is good enough to build on. Its remaining failures come from missing information (steady speed), bad images (wet windscreen) and moving objects. More tuning of the windowed BA would not solve these.
+
+## Outdoor
+
+**KITTI**, five runs per sequence on the cluster (`kitti_state_20270101`):
+
+| Sequence | t_rel median (range), % | Position error median (range), m | Good runs |
+|---|---|---|---|
+| 00 | 0.92 (0.84-0.96) | 2.9 (2.4-3.0) | 5 of 5 |
+| 01 | 9.46 (8.55-9.82) | 87.7 (78-89) | 0 of 5 |
+| 02 | 0.92 (0.82-1.05) | 4.7 (3.6-5.9) | 3 of 5 |
+| 04 | 7.82 (6.54-8.63) | 8.5 (7.9-10.1) | 0 of 5 |
+| 05 | 0.58 (0.45-0.79) | 1.6 (0.9-2.5) | 3 of 5 |
+| 06 | 0.58 (0.56-0.81) | 1.3 (1.2-3.9) | 5 of 5 |
+| 07 | 0.45 (0.41-0.48) | 0.5 (0.5-0.6) | 5 of 5 |
+| 08 | 1.31 (1.26-1.42) | 7.3 (6.6-7.7) | 0 of 5 |
+| 09 | 0.73 (0.68-0.78) | 2.2 (1.6-2.3) | 5 of 5 |
+| 10 | 0.82 (0.78-0.93) | 1.6 (1.5-1.9) | 5 of 5 |
+
+- 31 of 50 runs are good. On the laptop, 20 of 21 runs on 00, 02, 05, 06, 07, 09 and 10 are good (`overnight_20270101`).
+- 01 and 04 are driven at nearly constant speed. The IMU then says little about the size.
+- 08 misses the limit of 1 % every time. The reference poses of its first 10 s contain an error, which explains only part of this.
+- The five runs of a sequence start at the same moment on one computer, so their spread is probably too small.
+
+**4Seasons**, three runs per drive on the laptop (`overnight_20270101`), another car and camera:
+
+| Drive | Length | Position error, m | Error / length | Published DM-VIO, m |
+|---|---|---|---|---|
+| business_campus_1 | 3.0 km | 1.6, 2.1, 6.0 | 0.07 % | 5.6 |
+| neighborhood_1 | 2.1 km | 5.4, 5.7, 6.2 | 0.27 % | 2.9 |
+| office_loop_1 | 3.8 km | 4.1, 11.0, 17.3 | 0.29 % | 8.1 |
+| countryside_1 | 6.6 km | 23.6, 31.5, 44.1 | 0.48 % | 60 |
+| city_loop_1 (rain) | 10.8 km | Breaks in every run (31 December) | | |
+
+- The size is within 2.1 % on the first four drives. By the 1 % rule used for KITTI, only one of the twelve runs is good: the local drift is 0.9-4.9 %.
+- `office_loop_1` starts late, after 38-105 s.
+- The published values come from another evaluation without loop closure. They give the order of magnitude only.
+
+**Against published monocular-inertial systems on KITTI**, t_rel in %:
+
+| System | 05 | 07 | 10 |
+|---|---|---|---|
+| This project (with loop closing; developed on 05, 06 and 10) | 0.58 | 0.45 | 0.82 |
+| DB-VIO, learned (arXiv 2607.22123) | 1.49 | 1.31 | 1.30 |
+| ORB-SLAM3 mono-inertial without loops, same source | 35.87 | 5.76 | 4.56 |
+
+Sequence 10 has no loops, so it is the fairest comparison.
+
+## Indoor
+
+Position error of the keyframes (`indoor_20270101`):
+
+| Sequence | Options off | Present settings |
+|---|---|---|
+| TUM-VI room 1 | 0.56 cm (0.54-0.59) | 0.98 cm (0.85-1.00) |
+| TUM-VI room 2 | 0.62 cm (0.53-0.91) | 0.59 cm (0.44-0.68) |
+
+- The outdoor options also work in a room. They cost up to 0.5 cm in room 1, so a room is better served with them off.
+- Unmodified ORB-SLAM3 reaches the same level (0.5-1.0 cm, `tumvi_upstream_20261221`). Fix 1.3 removes most map resets at the start: 7 of 13 short runs without it, 1 of 52 with it.
+- **Phone in the corridor** (213 s, code of 20 December, no reference): healthy maps measure the two legs as 61 m and 46-52 m, about 60 m and 50 m on satellite images. But several runs lost the map once or more. The recording has not been run with the current code.
+- Both rooms are small and always in view. Longer indoor walks with a reference have not been tested.
+
+## Moving objects
+
+| Data | Without masks | With masks |
+|---|---|---|
+| VIODE, simulated flight, no traffic | 0.06-0.12 m, one of six runs 1.5 m | |
+| VIODE, heavy traffic | 2.7-11.8 m | Perfect masks: 0.04-0.22 m in 19 of 20 runs. Own detector: 0.04-0.44 m (parking lot), 0.14-1.9 m with one failure (city) |
+| Bonn RGB-D, people in a room | up to 0.93 m | 0.02-0.04 m |
+| TUM `walking_xyz`, RGB-D | 0.73 m | 0.015 m |
+| OpenLORIS, KITTI (monocular) | | No consistent gain |
+
+- Low and medium traffic did no harm in VIODE (25 December).
+- The failure comes at one moment: a vehicle passes close by while the camera moves slowly. Its features then agree with each other, so the outlier rejection keeps them.
+- The run with 1.5 m has no traffic. It loses tracking in a fast turn, a weak spot of that flight that also caused both failures with masks.
+
+The rows with masks are from November and December.
+
+## Computing time
+
+On the laptop, with three runs side by side, tracking takes 14-25 ms per image (median; 95 % below 20-40 ms). The windowed BA takes 0.3-0.4 s (median, at most 2.1 s) in its own thread and does not hold up tracking.
+
+## What works, and why
+
+1. **Correct input came first.** The published recalibration of the KITTI cameras reduced the image-only error on 06 from 17.8 to 0.75 m without any new code. Unhandled gaps in the IMU data crashed the system on 05 and broke the map of 00 (fix 1.5).
+2. **Upstream bugs were expensive.** The wrong sign in the bias prior shrank maps to a third. Tuning around such a bug would have been wasted.
+3. **Local correction in its own thread.** The windowed BA (2.3, 2.4) keeps the size right on long drives without holding up tracking.
+4. **Loop closing only helps if it bends the map in the right way** (fix 1.7, option 2.9).
+5. **Masks help only when moving objects cause the error.** They fail when the detector does not know the object.
+
+What did not help is in Part 3. Most of these options moved the size error from one place to another. None of them added information.
+
+## Next steps
+
+**A. Better visual-inertial performance without touching the estimator.** Three candidates change what goes in or what is reported, and leave the optimization alone:
+
+- **Sub-pixel alignment of matched keypoints.** Offline on KITTI 05, it halves the shrinking of the map along a BA window (1.6 to 0.7 %). On 09 and 10, images only, it removed most of it (`map_shrink_20261227`). It is a separate step between matching and BA. Its cost in real time and its gain in the running system are unknown.
+- **Uncertainty as an output.** The BA already ranks its windows correctly by how well they know the size. A warning "size not reliable" would cover steady driving.
+- **IMU check of the image motion**, see B.
+
+**B. Dynamic SLAM.** The missing piece is a close vehicle that the detector does not recognize. Offline, the camera motion predicted by the IMU alone separated it well in both critical moments of VIODE: 96-100 % of the vehicle's features were flagged, and 0.6-4.6 % of the static ones, with a limit of 2 px chosen afterwards.
+
+**Recommendation: start with the IMU check.** It serves both topics, needs no detector and can be a filter in front of the existing tracking, like the masks. The clear test exists: VIODE with heavy traffic, where the error must fall from 3-11 m towards 0.1 m, and VIODE without traffic, KITTI and TUM-VI, where nothing may get worse. The main risk is real IMU noise: VIODE is simulated, and a phone IMU is much noisier.
 
 ---
 
@@ -503,27 +626,6 @@ KITTI 00, 02, 05, 06, 07 and 09 stay in their earlier range: t_rel 0.43-0.83 %, 
 
 **Evidence:** `heading_weight_20261230`, `loop_bend_20261229`.
 
-## Overall result
-
-KITTI with settings 2.1 to 2.5 and all fixes of this document, before the heading weight (2.9). Five runs per sequence on the NSCC cluster, 29 December (`nscc_baseline_20261229`):
-
-| Sequence | t_rel median (range), % | Position error median, m | Good runs |
-|---|---|---|---|
-| 00 | 0.99 (0.94-1.08) | 2.7 | 4 of 5 |
-| 01 | 7.79 (7.03-9.55) | 71.1 | 0 of 5 |
-| 02 | 0.97 (0.69-1.31) | 4.9 | 3 of 5 |
-| 04 | 4.81 (3.65-5.90) | 5.5 | 0 of 5 |
-| 05 | 0.60 (0.40-0.76) | 1.5 | 5 of 5 |
-| 06 | 0.97 (0.74-1.00) | 3.0 | 4 of 5 |
-| 07 | 0.45 (0.38-0.51) | 0.6 | 5 of 5 |
-| 08 | 1.16 (1.05-1.34) | 4.7 | 0 of 5 |
-| 09 | 0.77 (0.61-0.83) | 2.0 | 5 of 5 |
-| 10 | 0.76 (0.65-0.94) | 1.4 | 5 of 5 |
-
-- The settings were developed on 05, 06 and 10. The other sequences were first run with frozen settings. The second part of fix 1.5 was then made because of 00, and the pause rule because of 4Seasons.
-- 01 and 04 are driven at nearly constant speed. The IMU then says little about the map size.
-- 08 also contains an error in the reference poses during its first 10 s.
-
 ---
 
 # Part 3: Tried without a clear gain
@@ -536,6 +638,7 @@ These options exist in the code and are off by default.
 | `IMU.WindowedBAAccBiasSigma` | Halves the drift on KITTI 01, but 04 becomes worse. |
 | `IMU.WindowedBAScaleDrift` | Helps on 08, but makes 10 too small. |
 | `IMU.WindowedBAMaxScaleSigma` | Skips corrections whose size is uncertain. With 0.1, nothing changes on six good drives, and 4Seasons `city_loop_1` still breaks: its worst corrections report a small uncertainty (factor 0.17 with 4 %). |
+| `IMU.WindowedBARedoShortWindows` | Results of short windows are provisional. Neutral on KITTI 05 on the laptop, worse on the cluster. See "The remaining error on KITTI 05" below. |
 | `Initializer.MinViewGap`, with earlier and thinned keyframes before the IMU start | Fixes late starts on `office_loop_1` and KITTI 06, but 3 of 6 runs on KITTI 05 become more than 1 % too large. See "Late starts" below. |
 | `IMU.WindowedBA: 2` | Damages older parts of the map. Replaced by mode 3. |
 | `IMU.InitGateRefine` | Breaks maps on KITTI 06. |
@@ -571,20 +674,42 @@ IMU.PreInitThinInterval: 0.25        # thin them just before the IMU start
 | `neighborhood_1`, position error | 3.3-6.1 m | 3.1-6.5 m |
 | KITTI 05, position error | 1.1-1.7 m, 6 of 6 good | 0.8-2.7 m, 3 of 6 good |
 
+**Second comparison** (1 January, `overnight_20270101`): the start-up together with `IMU.WindowedBARedoShortWindows`, against the present settings, three runs each on 11 drives. No drive becomes clearly worse, but the package misses three of the four rules set before the runs: the mean error ratio is 1.02 instead of at most 1, 19 instead of 20 KITTI runs are good, and one start on `office_loop_1` came at 48 s instead of within 30 s. On `neighborhood_1`, all three runs improve (3.9 against 5.7 m).
+
 **Why it is off.** The rule set before the runs asked for no loss of accuracy, and 3 of 6 runs on KITTI 05 miss the size limit of 1 %. The start itself does not explain this: the best run has the largest size error in its first 10 s. In all 12 runs, with either start-up, the position error follows the size of the road at 160-180 s (rank correlation 0.99). With six runs each, the difference between the start-ups can be chance.
 
 **Cause of the spread on KITTI 05.** The windowed BA (2.3) pauses while the car is on road that was mapped before. The first window afterwards is short and measures the size only to about 2 %, but its result stays in the older part of the new road, because later windows update only the newest 50 keyframes (2.4).
 
-A temporary build that lets later windows update this road again, until a full window has measured it, gave (12 runs, `short_window_20270101`):
+With `IMU.WindowedBARedoShortWindows: 1`, later windows update this road again until a full window has measured it. On the laptop (12 runs, `short_window_20270101`):
 
-| | Before | With the change |
+| | Off | On |
 |---|---|---|
 | Size error at 160-180 s, spread | 1.14 % | 0.39 % |
 | Size error at 160-180 s, mean | +2.2 % | +2.4 % |
 | Position error, median (range) | 1.65 m (0.78-2.68) | 1.67 m (1.32-2.04) |
 | Median, old / new start-up | 1.43 / 1.94 m | 1.61 / 1.69 m |
 
-The runs become more alike, and the two start-ups give nearly the same result. The constant error of about 2 % remains. It is probably the effect described in 2.4: the road lies at the old end of the window, which stays too large. The change is not in the code.
+The runs become more alike, but a constant error of about 2 % remains. On the cluster, the setting makes this road worse, as the next section shows.
+
+## The remaining error on KITTI 05
+
+**Question.** The road at 160-180 s, just after the car leaves known road, comes out 2-4 % too large in most runs. It sets the position error of the whole drive.
+
+**Cause.**
+
+1. The car drives at nearly constant speed there, so the first full BA windows measure the size poorly. The uncertainty that the BA reports falls from 2.7 to 0.3 % within 25 s. The size error of the windows falls from +4.4 to 0 % in the same time.
+2. When the IMU information becomes good, this road has already left the window. It keeps the poor value.
+3. The old end of a window comes out larger than the new end (see 2.4). One size factor cannot correct a shape.
+
+It is not explained why these windows err on the large side in every run.
+
+**Ruled out.** None of these removes the error: other IMU noise values, tighter bias limits, free gravity, the image border margin, keypoints aligned to sub-pixel accuracy, a window of 150 keyframes. The reference is right: the stereo cameras alone measure the same road length.
+
+**Consequence for the setting.** `IMU.WindowedBARedoShortWindows` gives the road to the first full window, and that window is a poor one. On the cluster, the size error at 160-180 s rises from +1.8 % (14 runs) to +3.7 % (10 runs), and the median position error from 1.3 to 2.3 m. The setting stays off.
+
+A better rule would trust a window by its reported uncertainty instead of its length. Its values are about three times too small, but they rank the windows correctly. This is not built.
+
+**Evidence:** `kitti05_rest_20270101`.
 
 ---
 
@@ -601,7 +726,7 @@ The runs become more alike, and the two start-ups give nearly the same result. T
 
 - `office_loop_1`: after the loop, the car can lose the old road on a straight at about 360 s. The windowed BA then stays paused. Cause unknown. It did not happen in the three runs with the heading weight (2.9), which is too few to be sure.
 - Late starts on `office_loop_1` (up to 106 s) and KITTI 06 (up to 10 s). Causes known, the fix is off by default, see "Late starts" in Part 3.
-- The pause rule and `KeepOnlyYaw()` have no unit tests.
+- The pause rule, `KeepOnlyYaw()` and `IMU.WindowedBARedoShortWindows` have no unit tests.
 
 ## Known limitation: distorted view through a wet or dirty windscreen
 
@@ -647,4 +772,4 @@ cmake --build build -j4 --target \
 ./build/test_trajectory_reference
 ```
 
-All five passed on 31 December 2026.
+All five passed on 1 January 2027.
