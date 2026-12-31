@@ -535,6 +535,7 @@ These options exist in the code and are off by default.
 | `ORBmatcher.BorderMargin` | Image-only: helps in 12 of 12 runs. With IMU, 05 and 06 miss the limits. Not committed. |
 | `IMU.WindowedBAAccBiasSigma` | Halves the drift on KITTI 01, but 04 becomes worse. |
 | `IMU.WindowedBAScaleDrift` | Helps on 08, but makes 10 too small. |
+| `IMU.WindowedBAMaxScaleSigma` | Skips corrections whose size is uncertain. With 0.1, nothing changes on six good drives, and 4Seasons `city_loop_1` still breaks: its worst corrections report a small uncertainty (factor 0.17 with 4 %). |
 | `IMU.WindowedBA: 2` | Damages older parts of the map. Replaced by mode 3. |
 | `IMU.InitGateRefine` | Breaks maps on KITTI 06. |
 | `IMU.KeepMapOnEarlyLoss` | The new IMU start on the kept map fails again. |
@@ -548,6 +549,7 @@ These options exist in the code and are off by default.
 
 - **Crash in `Sophus::SO3::exp`** with invalid numbers. It is rare and also occurs without filtering (2 of 9 runs on OpenLORIS `cafe1-2`). Suspected cause: division by zero in `src/Sim3Solver.cc:367`. Not confirmed.
 - **Map shrinking at the image border**, see 2.4.
+- **Link to a removed keyframe.** After several map resets, a keyframe can still point to a previous keyframe that is no longer in the map. Seen in 1 of 89 runs. It crashed `InertialOptimization()`, whose error message read the missing data; the message is fixed (`3452cd4`), the leftover link is not explained.
 
 ## In the project
 
@@ -555,6 +557,31 @@ These options exist in the code and are off by default.
 - `office_loop_1` starts late, after 21-105 s.
 - KITTI 06 often starts only at 7-10 s since the IMU gap fix. Cause unknown.
 - The pause rule and `KeepOnlyYaw()` have no unit tests.
+
+## Known limitation: distorted view through a wet or dirty windscreen
+
+**What happens.** On the 4Seasons drive `city_loop_1` (10.8 km, rain), the map breaks in every run. At 47 s, a wiper stroke leaves a wet film on the left half of the windscreen. It bends the view like a bad lens, also where the image still looks sharp.
+
+1. Points on the left drift away from where the motion of the car puts them, by 1.6-3.4 pixels per second.
+2. All of them drift in a similar way, so the camera seems to pitch slowly. The map tips by about 4 degrees between 90 and 130 s.
+3. Part of gravity then looks like acceleration along the road. The accelerometer bias, the speed and finally the size of the map become wrong.
+
+**Evidence.** With the left half of the image hidden from 47 s on, the tilt grows by at most 0.6 degrees in six of six runs. With the right half hidden, it grows by 3-6 degrees.
+
+**Why the outlier rejection does not help.** Over 0.2 s, only 7 % of the points in the distorted region miss their place by more than the 2.45 pixels that ORB-SLAM3 allows at the finest image level. The rest pass, pull the estimate with them, and then no longer look wrong.
+
+**What was tried.**
+
+| Attempt | Result |
+|---|---|
+| Hide only the visibly blurred area | No gain, the displaced points above it stay in |
+| Hide the whole left half | Tilt gone, but the position error until 145 s grows from 18-26 m to 34-41 m |
+| Let the accelerometer bias change ten times less | No gain |
+| Find distorted image regions by comparing them with the gyro | Finds 52 % of them, but also flags up to 7.7 % of the clean view on good drives |
+
+**In the literature.** 12 of 13 systems compared by the authors of One-VIO (arXiv 2612.12068) fail on this drive. Tan et al. (arXiv 2309.05249) also report large errors on it. Published work detects dirt on lenses (SoilingNet, arXiv 1905.01492), removes raindrops from images (Porav et al., arXiv 1901.00893) or models the refraction of a fixed windscreen (Verbiest et al., ECCV 2020). In a short search, no publication was found that describes or solves this chain from a distorted view to a tilted visual-inertial map.
+
+**Scope.** Only the first 150 s were examined. Later breaks on the same drive can have other causes. The project does not try to solve this problem.
 
 ---
 
@@ -575,4 +602,4 @@ cmake --build build -j4 --target \
 ./build/test_trajectory_reference
 ```
 
-All five passed on 30 December 2026.
+All five passed on 31 December 2026.

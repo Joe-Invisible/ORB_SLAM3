@@ -133,4 +133,8 @@ WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFra
                                          const std::vector<WindowedBAObservation>& observations,
                                          const WindowedBAOptions& options);
 
+// Whether the window measured the scale well enough to be applied.
+// maxRelativeSigma: limit for relativeScaleSigma, 0 = no limit.
+bool ScaleIsCertain(const WindowedBAResult& result, double maxRelativeSigma);
+
 } // namespace ORB_SLAM3

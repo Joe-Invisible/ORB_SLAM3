@@ -546,6 +546,12 @@ namespace ORB_SLAM3 {
         if(found){
             windowedBAScaleDrift_ = readParameter<float>(fSettings,"IMU.WindowedBAScaleDrift",found,false);
         }
+        // Largest relative standard deviation of the scale with which a
+        // window is still applied (default 0 = no limit).
+        readParameter<float>(fSettings,"IMU.WindowedBAMaxScaleSigma",found,false);
+        if(found){
+            windowedBAMaxScaleSigma_ = readParameter<float>(fSettings,"IMU.WindowedBAMaxScaleSigma",found,false);
+        }
         // 1 = keep the map when tracking fails before the second inertial BA,
         // undo its IMU initialization and relocalize (default 0 = upstream reset).
         keepMapOnEarlyLoss_ = false;
@@ -858,6 +864,9 @@ namespace ORB_SLAM3 {
         }
 
         output << "\t-Features per image: " << settings.nFeatures_ << endl;
+            if(settings.windowedBAMaxScaleSigma_ > 0.f)
+                output << "\t-Windowed BA results are skipped above a relative scale sigma of "
+                       << settings.windowedBAMaxScaleSigma_ << endl;
         output << "\t-ORB scale factor: " << settings.scaleFactor_ << endl;
         output << "\t-ORB number of scales: " << settings.nLevels_ << endl;
         output << "\t-Initial FAST threshold: " << settings.initThFAST_ << endl;

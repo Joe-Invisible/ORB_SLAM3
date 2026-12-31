@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -364,6 +365,22 @@ void TestConstantVelocityIsUncertain(GeometricCamera* camera)
     Require(result.relativeScaleSigma > 20 * walkingSigma, "constant velocity should leave the scale uncertain");
 }
 
+void TestScaleLimit(GeometricCamera*)
+{
+    WindowedBAResult result;
+    result.relativeScaleSigma = 0.05;
+    Require(ScaleIsCertain(result, 0.0), "without a limit, every window counts");
+    Require(ScaleIsCertain(result, 0.1), "5 % is within a limit of 10 %");
+    Require(!ScaleIsCertain(result, 0.02), "5 % is beyond a limit of 2 %");
+
+    result.relativeScaleSigma = std::numeric_limits<double>::infinity();
+    Require(ScaleIsCertain(result, 0.0), "without a limit, an unobservable scale counts as before");
+    Require(!ScaleIsCertain(result, 0.1), "an unobservable scale is beyond every limit");
+
+    result.relativeScaleSigma = std::numeric_limits<double>::quiet_NaN();
+    Require(!ScaleIsCertain(result, 0.1), "an undefined sigma is beyond every limit");
+}
+
 // A tight prior should hold the accelerometer bias near zero, and a loose one
 // should change nothing.
 void TestAccBiasPrior(GeometricCamera* camera)
@@ -501,6 +518,7 @@ int main()
         {"recovers scale, gravity and bias", TestRecoversScaleGravityAndBias},
         {"scale sigma is calibrated", TestScaleSigmaIsCalibrated},
         {"constant velocity is uncertain", TestConstantVelocityIsUncertain},
+        {"limit of the scale sigma", TestScaleLimit},
         {"accelerometer bias prior", TestAccBiasPrior},
         {"scale prior", TestScalePrior},
         {"fixed gravity", TestFixedGravity},

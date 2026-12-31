@@ -532,4 +532,12 @@ WindowedBAResult SolveWindowedInertialBA(std::vector<WindowedBAKeyFrame>& keyFra
     return result;
 }
 
+bool ScaleIsCertain(const WindowedBAResult& result, double maxRelativeSigma)
+{
+    if (maxRelativeSigma <= 0.0)
+        return true;
+    // Also false for an infinite or undefined sigma.
+    return result.relativeScaleSigma <= maxRelativeSigma;
+}
+
 } // namespace ORB_SLAM3

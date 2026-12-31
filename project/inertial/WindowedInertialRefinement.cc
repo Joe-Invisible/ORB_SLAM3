@@ -11,7 +11,10 @@
 //
 // At steady speed, a window hardly measures the scale and its factor can be far
 // off. With IMU.WindowedBAScaleDrift, it is weighed against what the windows
-// before it found, see LocalMapping::MapScaleKnowledge.
+// before it found, see LocalMapping::MapScaleKnowledge. With
+// IMU.WindowedBAMaxScaleSigma, a window that measures the scale worse than this
+// limit is skipped entirely: the map then keeps its scale until a later window
+// measures it better.
 //
 // The solver takes about a second. It runs in its own thread on copies, so that
 // Local Mapping goes on creating points. By the time it is done, local BA has
@@ -429,10 +432,11 @@ void LocalMapping::FinishWindowedBA()
                           KeyFramesAfterWindow(window, mpCurrentKeyFrame, vpNewerKFs);
     const bool bValid = result.valid && result.finalCost <= result.initialCost &&
                         result.scale > kMinScale && result.scale < kMaxScale;
+    const bool bCertain = ScaleIsCertain(result, mpTracker->WindowedBAMaxScaleSigma());
 
     const int mode = mpTracker->WindowedBAMode();
     const bool bWindowOnly = mode == Tracking::WINDOWED_BA_APPLY_WINDOW;
-    const bool bApply = mode != Tracking::WINDOWED_BA_LOG && bValid && bSameMap && !bInterrupted;
+    const bool bApply = mode != Tracking::WINDOWED_BA_LOG && bValid && bCertain && bSameMap && !bInterrupted;
 
     string outcome = "log only";
     if(!bSameMap)
@@ -441,6 +445,8 @@ void LocalMapping::FinishWindowedBA()
         outcome = "interrupted";
     else if(!bValid)
         outcome = "invalid";
+    else if(!bCertain)
+        outcome = "skipped, the scale is too uncertain";
     else if(bApply)
         outcome = bWindowOnly ? "apply to window" : "apply";
 
