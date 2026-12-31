@@ -3508,7 +3508,11 @@ void Optimizer::InertialOptimization(Map *pMap, Eigen::Matrix3d &Rwg, double &sc
             g2o::HyperGraph::Vertex* VS = optimizer.vertex(4*(maxKFid+1)+1);
             if(!VP1 || !VV1 || !VG || !VA || !VP2 || !VV2 || !VGDir || !VS)
             {
-                Verbose::PrintMess("Error" + to_string(VP1->id()) + ", " + to_string(VV1->id()) + ", " + to_string(VG->id()) + ", " + to_string(VA->id()) + ", " + to_string(VP2->id()) + ", " + to_string(VV2->id()) +  ", " + to_string(VGDir->id()) + ", " + to_string(VS->id()), Verbose::VERBOSITY_NORMAL);
+                // Project fix: upstream prints the ids of these vertices here, although
+                // at least one of them is missing, and crashes.
+                Verbose::PrintMess("Error: no IMU term between KF " + to_string(pKFi->mPrevKF->mnId) +
+                                   " and KF " + to_string(pKFi->mnId) + ", vertices missing",
+                                   Verbose::VERBOSITY_NORMAL);
 
                 continue;
             }
