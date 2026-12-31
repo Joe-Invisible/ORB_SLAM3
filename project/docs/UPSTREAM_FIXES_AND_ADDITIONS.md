@@ -571,9 +571,20 @@ IMU.PreInitThinInterval: 0.25        # thin them just before the IMU start
 | `neighborhood_1`, position error | 3.3-6.1 m | 3.1-6.5 m |
 | KITTI 05, position error | 1.1-1.7 m, 6 of 6 good | 0.8-2.7 m, 3 of 6 good |
 
-**Why it is off.** The rule set before the runs asked for no loss of accuracy. On KITTI 05, the first 10 s become about 3.7 % too large; with the old start-up they are 2.9 % too small. After that, both are nearly the same. With six runs each, part of the difference can be chance.
+**Why it is off.** The rule set before the runs asked for no loss of accuracy, and 3 of 6 runs on KITTI 05 miss the size limit of 1 %. The start itself does not explain this: the best run has the largest size error in its first 10 s. In all 12 runs, with either start-up, the position error follows the size of the road at 160-180 s (rank correlation 0.99). With six runs each, the difference between the start-ups can be chance.
 
-**Idea, not tested:** switch to the new start-up only after a first attempt has failed. KITTI 05 normally starts at the first attempt.
+**Cause of the spread on KITTI 05.** The windowed BA (2.3) pauses while the car is on road that was mapped before. The first window afterwards is short and measures the size only to about 2 %, but its result stays in the older part of the new road, because later windows update only the newest 50 keyframes (2.4).
+
+A temporary build that lets later windows update this road again, until a full window has measured it, gave (12 runs, `short_window_20270101`):
+
+| | Before | With the change |
+|---|---|---|
+| Size error at 160-180 s, spread | 1.14 % | 0.39 % |
+| Size error at 160-180 s, mean | +2.2 % | +2.4 % |
+| Position error, median (range) | 1.65 m (0.78-2.68) | 1.67 m (1.32-2.04) |
+| Median, old / new start-up | 1.43 / 1.94 m | 1.61 / 1.69 m |
+
+The runs become more alike, and the two start-ups give nearly the same result. The constant error of about 2 % remains. It is probably the effect described in 2.4: the road lies at the old end of the window, which stays too large. The change is not in the code.
 
 ---
 
