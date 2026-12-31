@@ -601,6 +601,7 @@ void Tracking::newParameterLoader(Settings *settings) {
     int nLevels = settings->nLevels();
     int fIniThFAST = settings->initThFAST();
     int fMinThFAST = settings->minThFAST();
+    mfInitMinViewGap = settings->initializerMinViewGap();
     float fScaleFactor = settings->scaleFactor();
 
     mpORBextractorLeft = new ORBextractor(nFeatures,fScaleFactor,nLevels,fIniThFAST,fMinThFAST);
@@ -3150,6 +3151,11 @@ void Tracking::MonocularInitialization()
             mbReadyToInitializate = false;
             return;
         }
+
+        // The matches above still follow the points from frame to frame.
+        const bool viewsTooClose = mCurrentFrame.mTimeStamp-mInitialFrame.mTimeStamp < mfInitMinViewGap;
+        if(viewsTooClose)
+            return;
 
         Sophus::SE3f Tcw;
         vector<bool> vbTriangulated; // Triangulated Correspondences (mvIniMatches)

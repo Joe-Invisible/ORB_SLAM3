@@ -536,10 +536,44 @@ These options exist in the code and are off by default.
 | `IMU.WindowedBAAccBiasSigma` | Halves the drift on KITTI 01, but 04 becomes worse. |
 | `IMU.WindowedBAScaleDrift` | Helps on 08, but makes 10 too small. |
 | `IMU.WindowedBAMaxScaleSigma` | Skips corrections whose size is uncertain. With 0.1, nothing changes on six good drives, and 4Seasons `city_loop_1` still breaks: its worst corrections report a small uncertainty (factor 0.17 with 4 %). |
+| `Initializer.MinViewGap`, with earlier and thinned keyframes before the IMU start | Fixes late starts on `office_loop_1` and KITTI 06, but 3 of 6 runs on KITTI 05 become more than 1 % too large. See "Late starts" below. |
 | `IMU.WindowedBA: 2` | Damages older parts of the map. Replaced by mode 3. |
 | `IMU.InitGateRefine` | Breaks maps on KITTI 06. |
 | `IMU.KeepMapOnEarlyLoss` | The new IMU start on the kept map fails again. |
 | `IMU.InitCheckMode` | An earlier check of the first IMU estimate. Only 1 of 6 runs on KITTI 06 was usable. |
+
+## Late starts
+
+**Settings tested together:**
+
+```yaml
+Initializer.MinViewGap: 0.2          # seconds between the first two views
+IMU.PreInitVisualKeyFrames: 1        # add keyframes when points run low
+IMU.PreInitMinKeyFrameInterval: 0.1  # but at least 0.1 s apart
+IMU.PreInitThinInterval: 0.25        # thin them just before the IMU start
+```
+
+**Problem.** If the first map fails while the car is driving, many restarts follow. On `office_loop_1`, 2 of 4 runs had no lasting map before 106 s.
+
+**Causes.**
+
+1. The first map is often made from two views only 0.03-0.1 s apart, less than 0.7 m of driving. The depths are then poor (inferred from the short distance, not measured), and fewer points fit with every frame.
+2. Before the IMU start, upstream adds a keyframe only every 0.25 s. In 106 of 137 failed attempts, the map was lost before the third keyframe.
+
+**Result** (31 December, `start_gap_20261231`):
+
+| Drive | Old start-up | New start-up |
+|---|---|---|
+| `office_loop_1`, start | 21, 24, 106, 106 s | 21, 21, 24 s |
+| KITTI 06, start | 2.3, 7.4 s | 1.5 s in 6 of 6 runs |
+| KITTI 06, position error | 1.5, 2.0 m | 1.3-1.7 m, 6 of 6 good |
+| `countryside_1`, position error | 27, 36, 41 m | 23, 29, 40 m |
+| `neighborhood_1`, position error | 3.3-6.1 m | 3.1-6.5 m |
+| KITTI 05, position error | 1.1-1.7 m, 6 of 6 good | 0.8-2.7 m, 3 of 6 good |
+
+**Why it is off.** The rule set before the runs asked for no loss of accuracy. On KITTI 05, the first 10 s become about 3.7 % too large; with the old start-up they are 2.9 % too small. After that, both are nearly the same. With six runs each, part of the difference can be chance.
+
+**Idea, not tested:** switch to the new start-up only after a first attempt has failed. KITTI 05 normally starts at the first attempt.
 
 ---
 
@@ -549,13 +583,13 @@ These options exist in the code and are off by default.
 
 - **Crash in `Sophus::SO3::exp`** with invalid numbers. It is rare and also occurs without filtering (2 of 9 runs on OpenLORIS `cafe1-2`). Suspected cause: division by zero in `src/Sim3Solver.cc:367`. Not confirmed.
 - **Map shrinking at the image border**, see 2.4.
+- **Map thrown away at an early stop.** Until a map has 10 s of IMU data, Local Mapping discards it if the camera moves less than 2 cm between keyframes (`src/LocalMapping.cc:173`). On `office_loop_1`, a stop at about 68 s ended maps that had been tracked for up to 11 s. Not changed.
 - **Link to a removed keyframe.** After several map resets, a keyframe can still point to a previous keyframe that is no longer in the map. Seen in 1 of 89 runs. It crashed `InertialOptimization()`, whose error message read the missing data; the message is fixed (`3452cd4`), the leftover link is not explained.
 
 ## In the project
 
 - `office_loop_1`: after the loop, the car can lose the old road on a straight at about 360 s. The windowed BA then stays paused. Cause unknown. It did not happen in the three runs with the heading weight (2.9), which is too few to be sure.
-- `office_loop_1` starts late, after 21-105 s.
-- KITTI 06 often starts only at 7-10 s since the IMU gap fix. Cause unknown.
+- Late starts on `office_loop_1` (up to 106 s) and KITTI 06 (up to 10 s). Causes known, the fix is off by default, see "Late starts" in Part 3.
 - The pause rule and `KeepOnlyYaw()` have no unit tests.
 
 ## Known limitation: distorted view through a wet or dirty windscreen

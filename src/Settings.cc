@@ -684,6 +684,13 @@ namespace ORB_SLAM3 {
         const float headingInformation = readParameter<float>(fSettings,"LoopClosing.HeadingInformation",found,false);
         if(found)
             loopHeadingInformation_ = headingInformation;
+
+        // Project option: shortest time in seconds between the two views that
+        // the first monocular map is made from (default 0 = upstream, any two
+        // views that can be reconstructed).
+        const float minViewGap = readParameter<float>(fSettings,"Initializer.MinViewGap",found,false);
+        if(found)
+            initializerMinViewGap_ = minViewGap;
     }
 
     void Settings::precomputeRectificationMaps() {
@@ -873,6 +880,8 @@ namespace ORB_SLAM3 {
         output << "\t-Min FAST threshold: " << settings.minThFAST_ << endl;
         if(settings.loopHeadingInformation_ > 0.f)
             output << "\t-Loop correction of inertial maps, rotation information: " << settings.loopHeadingInformation_ << endl;
+        if(settings.initializerMinViewGap_ > 0.f)
+            output << "\t-First monocular map: views at least " << settings.initializerMinViewGap_ << " s apart" << endl;
 
         return output;
     }

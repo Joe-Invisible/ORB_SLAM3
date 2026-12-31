@@ -440,6 +440,13 @@ protected:
     bool mbPreInitVisualKeyFrames = false;
     float mfPreInitMinKeyFrameInterval = 0.1f;
 
+    // Project option, 0 (off) by default: shortest time in seconds between the
+    // two views of the first monocular map (Initializer.MinViewGap). Views
+    // that are too close together give poor depths, and the points soon stop
+    // fitting. The IMU modes start over after one second, so it must stay
+    // well below that.
+    float mfInitMinViewGap = 0.f;
+
     // Project option, 0 (off) by default: LocalMapping thins the keyframe
     // chain to at least this spacing just before the first IMU
     // initialization (see LocalMapping::ThinKeyFramesForImuInit).
