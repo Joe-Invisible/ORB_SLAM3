@@ -1,0 +1,19 @@
+# Indoor RGB-D recordings with moving people or objects: TUM and Bonn.
+# OpenLORIS has its own manifest, openloris_rgbd.txt. Paths are local to the
+# development machine. Datasets prepared with project/tools/prepare_tum_rgbd.py.
+#
+# The Bonn ground truth runs at ~30 Hz, 8-25 ms beside the images, and needs a
+# 20 ms association window.
+#
+# name                     dataset_dir                                                    settings                                                     sensor alignment t_max_diff
+walking_xyz                /home/joe/slam/datasets/freiburg3_walking_xyz_rgbd_ready       /home/joe/slam/ORB_SLAM3/Examples/RGB-D/TUM3.yaml            rgbd   se3       0.02
+balloon                    /home/joe/slam/datasets/bonn_ready/balloon                     /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+balloon2                   /home/joe/slam/datasets/bonn_ready/balloon2                    /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+crowd                      /home/joe/slam/datasets/bonn_ready/crowd                       /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+crowd2                     /home/joe/slam/datasets/bonn_ready/crowd2                      /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+person_tracking            /home/joe/slam/datasets/bonn_ready/person_tracking             /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+person_tracking2           /home/joe/slam/datasets/bonn_ready/person_tracking2            /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+moving_nonobstructing_box  /home/joe/slam/datasets/bonn_ready/moving_nonobstructing_box   /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+moving_nonobstructing_box2 /home/joe/slam/datasets/bonn_ready/moving_nonobstructing_box2  /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+moving_obstructing_box     /home/joe/slam/datasets/bonn_ready/moving_obstructing_box      /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02
+moving_obstructing_box2    /home/joe/slam/datasets/bonn_ready/moving_obstructing_box2     /home/joe/slam/ORB_SLAM3/project/config/Bonn_RGBD.yaml       rgbd   se3       0.02

@@ -364,8 +364,20 @@ void Sim3Solver::ComputeSim3(Eigen::Matrix3f &P1, Eigen::Matrix3f &P2)
     // Rotation angle. sin is the norm of the imaginary part, cos is the real part
     double ang=atan2(vec.norm(),evec(0,maxIndex));
 
-    vec = 2*ang*vec/vec.norm(); //Angle-axis representation. quaternion angle is the half
-    mR12i = Sophus::SO3f::exp(vec).matrix();
+    // Project fix: the imaginary part is zero if there is no rotation, or if the
+    // same map point was drawn three times. Normalising it would give 0/0, and
+    // Sophus would abort. Assume no rotation; a bad sample finds few inliers.
+    const float imaginaryNorm = vec.norm();
+
+    if(imaginaryNorm > 0.0f)
+    {
+        vec = 2*ang*vec/imaginaryNorm; //Angle-axis representation. quaternion angle is the half
+        mR12i = Sophus::SO3f::exp(vec).matrix();
+    }
+    else
+    {
+        mR12i.setIdentity();
+    }
 
     // Step 5: Rotate set 2
     Eigen::Matrix3f P3 = mR12i*Pr2;

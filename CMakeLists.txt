@@ -632,6 +632,10 @@ add_executable(test_orb_pyramid_coordinates EXCLUDE_FROM_ALL project/tests/test_
 target_link_libraries(test_orb_pyramid_coordinates ${PROJECT_NAME})
 set_target_properties(test_orb_pyramid_coordinates PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
+add_executable(test_sim3_rotation EXCLUDE_FROM_ALL project/tests/test_sim3_rotation.cc)
+target_link_libraries(test_sim3_rotation ${PROJECT_NAME})
+set_target_properties(test_sim3_rotation PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
 add_executable(test_windowed_inertial_ba EXCLUDE_FROM_ALL project/tests/test_windowed_inertial_ba.cc)
 target_link_libraries(test_windowed_inertial_ba ${PROJECT_NAME})
 set_target_properties(test_windowed_inertial_ba PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
