@@ -50,7 +50,8 @@ Runs are in real time and differ from each other. Compare numbers only within on
 | 1.7 | Loop correction turned about the map origin | Position off by up to 6 m | `c87a74d` | Prediction and runs |
 | 1.8 | Keypoint coordinates of the image pyramid | Up to 2.2 px off | `f9bfde6` | Unit test |
 | 1.9 | Saving and loading a map (several bugs) | Crashes, duplicate maps | `427a683` | Partly tested |
-| 1.10 | Smaller fixes | See section | several | See section |
+| 1.10 | Same map point drawn three times in the Sim3 solver | Rare crash | `5b42e3f` | Recorded input, unit test |
+| 1.11 | Smaller fixes | See section | several | See section |
 
 ### Additions with a clear improvement
 
@@ -181,15 +182,18 @@ What did not help is in Part 3. Most of these options moved the size error from 
 
 ## Next steps
 
-**A. Better visual-inertial performance without touching the estimator.** Three candidates change what goes in or what is reported, and leave the optimization alone:
+**Direction chosen on 1 January 2027: indoor scenes with moving objects, with an RGB-D camera.** An IMU can only tell the size of the map while the motion changes enough, and no single setting worked for all drives. A depth camera measures the size directly in every image.
 
-- **Sub-pixel alignment of matched keypoints.** Offline on KITTI 05, it halves the shrinking of the map along a BA window (1.6 to 0.7 %). On 09 and 10, images only, it removed most of it (`map_shrink_20261227`). It is a separate step between matching and BA. Its cost in real time and its gain in the running system are unknown.
+1. **Baseline.** Run TUM, Bonn and OpenLORIS again with the current code (`rgbd_baseline_20270101`).
+2. **Depth error.** On OpenLORIS, the path is about 9 % too long on `market1-1` and about 10 % too short on `cafe1-1`. Find out whether the camera or the calibration causes this.
+3. **Unknown moving objects.** Show first that they cause large errors although people are masked. The Bonn recordings `moving_obstructing_box` test this: a box fills most of the view, and the detector does not know it. Only then is a motion check based on depth worth building.
+4. **Learned depth.** Replace the measured depth by depth estimated from single images, on the same recordings. This would bring the method back to an ordinary camera.
+
+**Set aside, not ruled out:**
+
+- **IMU check of the image motion.** Offline, the camera motion predicted by the IMU separated close vehicles well in both critical moments of VIODE: 96-100 % of the vehicle's features were flagged, and 0.6-4.6 % of the static ones, with a limit of 2 px chosen afterwards. VIODE is simulated, and a phone IMU is much noisier.
+- **Sub-pixel alignment of matched keypoints.** Offline on KITTI 05, it halves the shrinking of the map along a BA window (1.6 to 0.7 %). Its cost in real time and its gain in the running system are unknown.
 - **Uncertainty as an output.** The BA already ranks its windows correctly by how well they know the size. A warning "size not reliable" would cover steady driving.
-- **IMU check of the image motion**, see B.
-
-**B. Dynamic SLAM.** The missing piece is a close vehicle that the detector does not recognize. Offline, the camera motion predicted by the IMU alone separated it well in both critical moments of VIODE: 96-100 % of the vehicle's features were flagged, and 0.6-4.6 % of the static ones, with a limit of 2 px chosen afterwards.
-
-**Recommendation: start with the IMU check.** It serves both topics, needs no detector and can be a filter in front of the existing tracking, like the masks. The clear test exists: VIODE with heavy traffic, where the error must fall from 3-11 m towards 0.1 m, and VIODE without traffic, KITTI and TUM-VI, where nothing may get worse. The main risk is real IMU noise: VIODE is simulated, and a phone IMU is much noisier.
 
 ---
 
@@ -407,7 +411,26 @@ All fixed in `427a683`, during the work on iPhone recordings.
 
 **Details:** `README_irtsp_vio.md`.
 
-## 1.10 Smaller fixes
+## 1.10 Crash in the Sim3 solver
+
+**Where:** `src/Sim3Solver.cc:367`, `Sim3Solver::ComputeSim3`. The solver runs whenever the system looks for a loop or for an older map to merge with.
+
+**Symptom.** The program aborts with `SO3::exp failed! omega: -nan -nan -nan` while tracking is fine. In December this ended 2 of 9 runs on OpenLORIS `cafe1-2` and 1 run on Bonn `person_tracking2`.
+
+**Cause.** The solver draws three matches at random and computes the rotation between the two views from them. ORB-SLAM3 sometimes attaches one map point to several features of a keyframe, usually the same corner at different image scales. If all three draws show the same map point, there is no rotation to compute. The length of the rotation axis is then zero, the division gives 0/0, and Sophus stops the program.
+
+**Fix.** The solver assumes no rotation for such a sample. The sample finds few matching points and is dropped like any other bad sample.
+
+**Verification.**
+
+- Replays of `cafe1-2` with a diagnostic copy of the solver recorded two such samples in 13 runs. Both runs continued to the end with the fix. In one of these replays, 11 % of the solver calls contained a repeated map point.
+- `project/tests/test_sim3_rotation.cc` contains one of the recorded samples. It passes with the fix and aborts with the upstream code.
+
+**Not changed:** the repeated map points themselves. They also count more than once as matches when a loop is checked. Whether this affects accuracy has not been tested.
+
+**Evidence:** `rgbd_baseline_20270101/crash`.
+
+## 1.11 Smaller fixes
 
 | Bug | Fix | Verification |
 |---|---|---|
@@ -717,7 +740,6 @@ A better rule would trust a window by its reported uncertainty instead of its le
 
 ## In upstream code
 
-- **Crash in `Sophus::SO3::exp`** with invalid numbers. It is rare and also occurs without filtering (2 of 9 runs on OpenLORIS `cafe1-2`). Suspected cause: division by zero in `src/Sim3Solver.cc:367`. Not confirmed.
 - **Map shrinking at the image border**, see 2.4.
 - **Map thrown away at an early stop.** Until a map has 10 s of IMU data, Local Mapping discards it if the camera moves less than 2 cm between keyframes (`src/LocalMapping.cc:173`). On `office_loop_1`, a stop at about 68 s ended maps that had been tracked for up to 11 s. Not changed.
 - **Link to a removed keyframe.** After several map resets, a keyframe can still point to a previous keyframe that is no longer in the map. Seen in 1 of 89 runs. It crashed `InertialOptimization()`, whose error message read the missing data; the message is fixed (`3452cd4`), the leftover link is not explained.
@@ -762,14 +784,16 @@ cmake --build build -j4 --target \
   test_bias_prior_edges \
   test_imu_gaps \
   test_orb_pyramid_coordinates \
+  test_sim3_rotation \
   test_windowed_inertial_ba \
   test_trajectory_reference
 
 ./build/test_bias_prior_edges
 ./build/test_imu_gaps
 ./build/test_orb_pyramid_coordinates
+./build/test_sim3_rotation
 ./build/test_windowed_inertial_ba
 ./build/test_trajectory_reference
 ```
 
-All five passed on 1 January 2027.
+All six passed on 1 January 2027.
