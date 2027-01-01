@@ -158,13 +158,14 @@ Position error of the keyframes (`indoor_20270101`):
 | VIODE, heavy traffic | 2.7-11.8 m | Perfect masks: 0.04-0.22 m in 19 of 20 runs. Own detector: 0.04-0.44 m (parking lot), 0.14-1.9 m with one failure (city) |
 | Bonn RGB-D, people in a room | up to 0.93 m | 0.02-0.04 m |
 | TUM `walking_xyz`, RGB-D | 0.73 m | 0.015 m |
+| Bonn RGB-D, people move a large box | 0.56 and 0.84 m | Person masks: 0.27 and 0.57 m. Perfect masks: 0.01-0.03 m, but tracking is lost for 4-6 s |
 | OpenLORIS, KITTI (monocular) | | No consistent gain |
 
 - Low and medium traffic did no harm in VIODE (25 December).
 - The failure comes at one moment: a vehicle passes close by while the camera moves slowly. Its features then agree with each other, so the outlier rejection keeps them.
 - The run with 1.5 m has no traffic. It loses tracking in a fast turn, a weak spot of that flight that also caused both failures with masks.
 
-The rows with masks are from November and December.
+The rows with masks are from November and December, except the one with the box (`rgbd_baseline_20270101`). A repetition of the Bonn and TUM runs on 1 January gave about the same errors with masks (within 1.3 cm).
 
 ## Computing time
 
@@ -184,9 +185,11 @@ What did not help is in Part 3. Most of these options moved the size error from 
 
 **Direction chosen on 1 January 2027: indoor scenes with moving objects, with an RGB-D camera.** An IMU can only tell the size of the map while the motion changes enough, and no single setting worked for all drives. A depth camera measures the size directly in every image.
 
-1. **Baseline.** Run TUM, Bonn and OpenLORIS again with the current code (`rgbd_baseline_20270101`).
-2. **Depth error.** On OpenLORIS, the path is about 9 % too long on `market1-1` and about 10 % too short on `cafe1-1`. Find out whether the camera or the calibration causes this.
-3. **Unknown moving objects.** Show first that they cause large errors although people are masked. The Bonn recordings `moving_obstructing_box` test this: a box fills most of the view, and the detector does not know it. Only then is a motion check based on depth worth building.
+1. **Baseline: done** (`rgbd_baseline_20270101`, 84 runs). With person masks, the error is 0.02-0.04 m on TUM and eight Bonn recordings.
+2. **Unknown moving objects: shown to matter.** If people move a large box, 0.27 and 0.57 m remain with person masks, and the error arises while the box is in view. With perfect masks, all tracked parts are accurate to 1-3 cm. Two parts are needed:
+   - recognize the moving object without knowing its class, from depth and motion;
+   - get through the seconds without visible background. Today the system loses tracking for 4-6 s and starts a separate map.
+3. **Depth error.** On OpenLORIS, the path is about 10 % too long on `market1-1` and about 10 % too short on `cafe1-1`. Find out whether the camera or the calibration causes this.
 4. **Learned depth.** Replace the measured depth by depth estimated from single images, on the same recordings. This would bring the method back to an ordinary camera.
 
 **Set aside, not ruled out:**
