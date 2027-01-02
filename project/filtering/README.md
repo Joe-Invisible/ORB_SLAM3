@@ -31,6 +31,18 @@ This variant rejects by keypoint centre after normal ORB feature-budget
 allocation, without refilling the background budget. Descriptor-patch overlap
 is not independently tested. Dilation is an explicit pixel-space policy.
 
+## Moving objects of any kind (RGB-D)
+
+`DepthMotionCheck` finds moving objects without a network, by comparing each depth image with earlier views. It runs inside the tracker and adds its marks to the exclusion mask. Switch it on in the settings file:
+
+```yaml
+RGBD.MotionCheck: 1
+```
+
+Use it together with person masks. Alone it misses people who are in view from the first image. Results and limits are in section 2.10 of `project/docs/UPSTREAM_FIXES_AND_ADDITIONS.md`.
+
+Related options after a loss of tracking, all off by default: `RGBD.RestartSeconds` (start a new map after this time of usable images that do not match), `RGBD.MinStartFeatures` (default 500) and `RGBD.LinkNewMap` (start the new map at the last known pose).
+
 ## Native build and model
 
 The optional provider uses the [ONNX Runtime C++ API](https://onnxruntime.ai/docs/get-started/with-cpp.html).

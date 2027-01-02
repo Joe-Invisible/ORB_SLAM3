@@ -87,6 +87,7 @@ Measured on 1 January 2027 with the current code, one camera and an IMU, in real
 | Indoor corridor with a phone | Unproven | Size about right, tracking not reliable (older code) |
 | Many or large moving objects close by, one camera and IMU | Not usable without masks | 2-12 m instead of 0.1 m |
 | People in a room, RGB-D camera with masks | Good | 2-4 cm |
+| People moving large objects, RGB-D camera with masks and depth comparison (2.10) | Good while part of the room is visible | 1-3 cm; tracking pauses while the room is hidden |
 
 **For the project:** the visual-inertial base is good enough to build on. Its remaining failures come from missing information (steady speed), bad images (wet windscreen) and moving objects. More tuning of the windowed BA would not solve these.
 
@@ -158,7 +159,7 @@ Position error of the keyframes (`indoor_20270101`):
 | VIODE, heavy traffic | 2.7-11.8 m | Perfect masks: 0.04-0.22 m in 19 of 20 runs. Own detector: 0.04-0.44 m (parking lot), 0.14-1.9 m with one failure (city) |
 | Bonn RGB-D, people in a room | up to 0.93 m | 0.02-0.04 m |
 | TUM `walking_xyz`, RGB-D | 0.73 m | 0.015 m |
-| Bonn RGB-D, people move a large box | 0.56 and 0.84 m | Person masks: 0.27 and 0.57 m. Perfect masks: 0.01-0.03 m, but tracking is lost for 4-6 s |
+| Bonn RGB-D, people move a large box | 0.56 and 0.84 m | Person masks: 0.27 and 0.57 m. Person masks and depth comparison (2.10): 0.02 m. Perfect masks: 0.01-0.03 m. Tracking is lost for 4-6 s in both cases |
 | OpenLORIS, KITTI (monocular) | | No consistent gain |
 
 - Low and medium traffic did no harm in VIODE (25 December).
@@ -177,7 +178,7 @@ On the laptop, with three runs side by side, tracking takes 14-25 ms per image (
 2. **Upstream bugs were expensive.** The wrong sign in the bias prior shrank maps to a third. Tuning around such a bug would have been wasted.
 3. **Local correction in its own thread.** The windowed BA (2.3, 2.4) keeps the size right on long drives without holding up tracking.
 4. **Loop closing only helps if it bends the map in the right way** (fix 1.7, option 2.9).
-5. **Masks help only when moving objects cause the error.** They fail when the detector does not know the object.
+5. **Masks help only when moving objects cause the error.** They fail when the detector does not know the object. With a depth camera, the depth comparison (2.10) closes this gap.
 
 What did not help is in Part 3. Most of these options moved the size error from one place to another. None of them added information.
 
@@ -186,9 +187,9 @@ What did not help is in Part 3. Most of these options moved the size error from 
 **Direction chosen on 1 January 2027: indoor scenes with moving objects, with an RGB-D camera.** An IMU can only tell the size of the map while the motion changes enough, and no single setting worked for all drives. A depth camera measures the size directly in every image.
 
 1. **Baseline: done** (`rgbd_baseline_20270101`, 84 runs). With person masks, the error is 0.02-0.04 m on TUM and eight Bonn recordings.
-2. **Unknown moving objects: shown to matter.** If people move a large box, 0.27 and 0.57 m remain with person masks, and the error arises while the box is in view. With perfect masks, all tracked parts are accurate to 1-3 cm. Two parts are needed:
-   - recognize the moving object without knowing its class, from depth and motion;
-   - get through the seconds without visible background. Today the system loses tracking for 4-6 s and starts a separate map.
+2. **Unknown moving objects: solved on the two recordings we have.** The depth comparison (2.10) finds the large box without knowing what it is. Together with person masks, it is as accurate as perfect masks. Still open:
+   - recordings that were not used for the development;
+   - the 4-6 s in which the object hides the room. An earlier restart saves only about 1 s. An IMU could bridge this time, and OpenLORIS has recordings with one.
 3. **Depth error.** On OpenLORIS, the path is about 10 % too long on `market1-1` and about 10 % too short on `cafe1-1`. Find out whether the camera or the calibration causes this.
 4. **Learned depth.** Replace the measured depth by depth estimated from single images, on the same recordings. This would bring the method back to an ordinary camera.
 
@@ -652,6 +653,42 @@ KITTI 00, 02, 05, 06, 07 and 09 stay in their earlier range: t_rel 0.43-0.83 %, 
 
 **Evidence:** `heading_weight_20261230`, `loop_bend_20261229`.
 
+## 2.10 Finding moving objects by comparing depth images
+
+**Setting:** `RGBD.MotionCheck: 1` (default 0 = off; RGB-D only). Use it together with the person masks of 2.7.
+**Code:** `project/filtering/DepthMotionCheck`. **Test:** `test_depth_motion_check`.
+
+**Problem.** Person masks miss objects that the network does not know. If people move a large box through the view, 0.25 and 0.64 m of error remain.
+
+**Solution.** The tracker keeps the depth images of earlier views. A surface is moving if it is now in a place that earlier views saw to be empty. Places that were hidden before count as unknown, so uncovered parts of the room are not marked. Three rules complete this:
+
+- If most of a flat surface is marked, all of it is. A box that slides along its own plane shows its motion only at the front edge.
+- A mark stays while the pose is unknown, for at most 10 s, also when the object fills the view.
+- An object that stands still for 3 s becomes part of the room.
+
+The idea follows DynaSLAM (comparison with earlier keyframes) and Dynablox (motion into free space).
+
+**Result.** Error of the longest tracked part, median of 3 runs (boxes: 5):
+
+| Recording | No masks | Person masks | Depth comparison | Both |
+|---|---|---|---|---|
+| moving_obstructing_box | 0.606 m | 0.247 m | 0.381 m | 0.019 m |
+| moving_obstructing_box2 | 0.804 m | 0.636 m | 0.036 m | 0.023 m |
+| Nine other indoor recordings | 0.040-1.429 m | 0.016-0.043 m | 0.020-0.358 m | 0.017-0.043 m |
+
+The comparison takes about 4 ms per image.
+
+**Limits.**
+
+- Most of the development used the two box recordings. Tests on unseen recordings with large unknown objects are missing.
+- Alone it is not reliable. It fails on 4 of 11 recordings, mostly because people are in view from the first image, or an object enters from a side that was never seen.
+- Tracking still stops for 4-6 s while the box hides the room. The two maps were joined afterwards in 9 of 10 runs.
+- On `cafe1-2`, a person who passes close to the camera now causes a pause of 0.8 s in 2 of 3 runs.
+
+**Optional restart.** `RGBD.RestartSeconds`, `RGBD.MinStartFeatures` and `RGBD.LinkNewMap` start a new map earlier and near the last known pose. This saves 0.6-1.1 s, and the whole drive stays in roughly one coordinate system if the maps are never joined. It also creates a few more maps, so the options are off in the recommended settings.
+
+**Evidence:** `depth_motion_check_20270102`.
+
 ---
 
 # Part 3: Tried without a clear gain
@@ -789,7 +826,8 @@ cmake --build build -j4 --target \
   test_orb_pyramid_coordinates \
   test_sim3_rotation \
   test_windowed_inertial_ba \
-  test_trajectory_reference
+  test_trajectory_reference \
+  test_depth_motion_check
 
 ./build/test_bias_prior_edges
 ./build/test_imu_gaps
@@ -797,6 +835,7 @@ cmake --build build -j4 --target \
 ./build/test_sim3_rotation
 ./build/test_windowed_inertial_ba
 ./build/test_trajectory_reference
+./build/test_depth_motion_check
 ```
 
-All six passed on 1 January 2027.
+All seven passed on 2 January 2027.

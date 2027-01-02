@@ -699,6 +699,30 @@ namespace ORB_SLAM3 {
         const float minViewGap = readParameter<float>(fSettings,"Initializer.MinViewGap",found,false);
         if(found)
             initializerMinViewGap_ = minViewGap;
+
+        // Project option: reject features on moving objects of any kind, found
+        // by comparing each depth image with earlier ones (RGB-D only, default
+        // 0 = off). See project/filtering/DepthMotionCheck.h.
+        const int motionCheck = readParameter<int>(fSettings,"RGBD.MotionCheck",found,false);
+        if(found)
+            rgbdMotionCheck_ = motionCheck != 0;
+
+        // Project options for the time after tracking is lost (RGB-D only):
+        // - start a new map after the images had enough features for this time
+        //   in seconds, but did not match the map (default 0 = upstream: 3 s
+        //   after the loss);
+        // - features needed to start a map (default 500 = upstream);
+        // - start the new map at the last known pose (default 0 = upstream: at
+        //   the origin).
+        const float restartSeconds = readParameter<float>(fSettings,"RGBD.RestartSeconds",found,false);
+        if(found)
+            rgbdRestartSeconds_ = restartSeconds;
+        const int minStartFeatures = readParameter<int>(fSettings,"RGBD.MinStartFeatures",found,false);
+        if(found)
+            rgbdMinStartFeatures_ = minStartFeatures;
+        const int linkNewMap = readParameter<int>(fSettings,"RGBD.LinkNewMap",found,false);
+        if(found)
+            rgbdLinkNewMap_ = linkNewMap != 0;
     }
 
     void Settings::precomputeRectificationMaps() {
@@ -890,6 +914,14 @@ namespace ORB_SLAM3 {
         output << "\t-Min FAST threshold: " << settings.minThFAST_ << endl;
         if(settings.loopHeadingInformation_ > 0.f)
             output << "\t-Loop correction of inertial maps, rotation information: " << settings.loopHeadingInformation_ << endl;
+        if(settings.rgbdMotionCheck_)
+            output << "\t-Moving objects are found by comparing depth images" << endl;
+        if(settings.rgbdRestartSeconds_ > 0.f)
+            output << "\t-After a loss, a new map starts after " << settings.rgbdRestartSeconds_ << " s of usable images" << endl;
+        if(settings.rgbdMinStartFeatures_ != 500)
+            output << "\t-Features needed to start a map: " << settings.rgbdMinStartFeatures_ << endl;
+        if(settings.rgbdLinkNewMap_)
+            output << "\t-New maps start at the last known pose" << endl;
         if(settings.initializerMinViewGap_ > 0.f)
             output << "\t-First monocular map: views at least " << settings.initializerMinViewGap_ << " s apart" << endl;
 

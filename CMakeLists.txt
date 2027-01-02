@@ -59,6 +59,7 @@ src/ORBmatcher.cc
 src/FrameDrawer.cc
 project/analysis/ReprojectionLogger.cc
 project/filtering/AsyncSemantics.cc
+project/filtering/DepthMotionCheck.cc
 project/inertial/WindowedInertialBA.cc
 project/inertial/WindowedBAFile.cc
 project/inertial/WindowedInertialRefinement.cc
@@ -631,6 +632,10 @@ set_target_properties(test_imu_gaps PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJEC
 add_executable(test_orb_pyramid_coordinates EXCLUDE_FROM_ALL project/tests/test_orb_pyramid_coordinates.cc)
 target_link_libraries(test_orb_pyramid_coordinates ${PROJECT_NAME})
 set_target_properties(test_orb_pyramid_coordinates PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+
+add_executable(test_depth_motion_check EXCLUDE_FROM_ALL project/tests/test_depth_motion_check.cc)
+target_link_libraries(test_depth_motion_check ${PROJECT_NAME})
+set_target_properties(test_depth_motion_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 add_executable(test_sim3_rotation EXCLUDE_FROM_ALL project/tests/test_sim3_rotation.cc)
 target_link_libraries(test_sim3_rotation ${PROJECT_NAME})

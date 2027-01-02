@@ -19,6 +19,7 @@
 
 #include "Tracking.h"
 #include "project/filtering/AsyncSemantics.h"
+#include "project/filtering/DepthMotionCheck.h"
 
 #include "ORBmatcher.h"
 #include "FrameDrawer.h"
@@ -602,6 +603,10 @@ void Tracking::newParameterLoader(Settings *settings) {
     int fIniThFAST = settings->initThFAST();
     int fMinThFAST = settings->minThFAST();
     mfInitMinViewGap = settings->initializerMinViewGap();
+    mbMotionCheck = settings->rgbdMotionCheck();
+    mfRestartSeconds = settings->rgbdRestartSeconds();
+    mnMinStartFeatures = settings->rgbdMinStartFeatures();
+    mbLinkNewMap = settings->rgbdLinkNewMap();
     float fScaleFactor = settings->scaleFactor();
 
     mpORBextractorLeft = new ORBextractor(nFeatures,fScaleFactor,nLevels,fIniThFAST,fMinThFAST);
@@ -1717,14 +1722,18 @@ Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat& imRGB, const cv::Mat& imD,
     if((fabs(mDepthMapFactor-1.0f)>1e-5) || imDepth.type()!=CV_32F)
         imDepth.convertTo(imDepth,CV_32F,mDepthMapFactor);
 
+    cv::Mat featureMask = exclusionMask;
+    if (mbMotionCheck)
+        featureMask = MaskMovingObjects(imDepth, timestamp, exclusionMask);
+
     if (mSensor == System::RGBD) {
         mCurrentFrame = Frame(mImGray, imDepth, timestamp, mpORBextractorLeft,
                               mpORBVocabulary, mK, mDistCoef, mbf, mThDepth, mpCamera,
-                              nullptr, IMU::Calib(), exclusionMask, rejectMasked, stats);
+                              nullptr, IMU::Calib(), featureMask, rejectMasked, stats);
     } else if (mSensor == System::IMU_RGBD) {
         mCurrentFrame = Frame(mImGray, imDepth, timestamp, mpORBextractorLeft,
                               mpORBVocabulary, mK, mDistCoef, mbf, mThDepth, mpCamera,
-                              &mLastFrame, *mpImuCalib, exclusionMask, rejectMasked, stats);
+                              &mLastFrame, *mpImuCalib, featureMask, rejectMasked, stats);
     }
     mCurrentFrame.mNameFile = filename;
     mCurrentFrame.mnDataset = mnNumDataset;
@@ -1736,12 +1745,79 @@ Sophus::SE3f Tracking::GrabImageRGBD(const cv::Mat& imRGB, const cv::Mat& imD,
     if (semanticImage)
         SubmitSemanticFrame(*semanticImage);
     Track();
+    if (mState == OK && mCurrentFrame.isSet())
+        mLastTrackedPose = mCurrentFrame.GetPose();
+    if (mbMotionCheck)
+        LearnFromDepth();
     // imDepth is either newly converted here or the copy that System made
     // of the caller's depth, so object tracking may keep it without copying.
     if (semanticImage)
         RecordSemanticFrame(imDepth);
 
     return mCurrentFrame.GetPose();
+}
+
+
+cv::Mat Tracking::MaskMovingObjects(const cv::Mat& depth, double timestamp, const cv::Mat& exclusionMask)
+{
+    if (!mpMotionCheck)
+    {
+        const cv::Matx33f cameraMatrix(mK.at<float>(0,0), 0.f, mK.at<float>(0,2),
+                                       0.f, mK.at<float>(1,1), mK.at<float>(1,2),
+                                       0.f, 0.f, 1.f);
+        const std::vector<float> distortion(mDistCoef.begin<float>(), mDistCoef.end<float>());
+        mpMotionCheck = std::make_shared<project_filtering::DepthMotionCheck>(
+            cameraMatrix, distortion, depth.size(), project_filtering::DepthMotionOptions());
+    }
+
+    // A new map has new coordinates.
+    const bool mapStarts = mState == NO_IMAGES_YET || mState == NOT_INITIALIZED;
+    if (mapStarts)
+    {
+        mpMotionCheck->ForgetRoom();
+        mpMotionReference = nullptr;
+    }
+    MoveDepthViewsWithMap();
+
+    const bool tracked = mState == OK && mpMotionReference;
+    Sophus::SE3f predictedPose = mLastTrackedPose;
+    if (tracked && mbVelocity)
+        predictedPose = mVelocity * mLastTrackedPose;
+
+    const cv::Mat moving = mpMotionCheck->FindMoving(depth, timestamp, predictedPose, tracked);
+    return exclusionMask.empty() ? moving : cv::Mat(moving | exclusionMask);
+}
+
+void Tracking::MoveDepthViewsWithMap()
+{
+    if (!mpMotionReference)
+        return;
+
+    // A removed keyframe keeps its place relative to its parent.
+    Sophus::SE3f poseNow;
+    KeyFrame* keyFrame = mpMotionReference;
+    while (keyFrame->isBad() && keyFrame->GetParent())
+    {
+        poseNow = poseNow * keyFrame->mTcp;
+        keyFrame = keyFrame->GetParent();
+    }
+    poseNow = poseNow * keyFrame->GetPose();
+
+    const Sophus::SE3f newFromOld = poseNow.inverse() * mMotionReferencePose;
+    mpMotionCheck->MoveWorld(newFromOld);
+    mLastTrackedPose = mLastTrackedPose * newFromOld.inverse();
+    mMotionReferencePose = poseNow;
+}
+
+void Tracking::LearnFromDepth()
+{
+    const bool tracked = mState == OK && mCurrentFrame.isSet() && mCurrentFrame.mpReferenceKF;
+    if (tracked)
+    {
+        mpMotionReference = mCurrentFrame.mpReferenceKF;
+        mMotionReferencePose = mpMotionReference->GetPose();
+    }
+    mpMotionCheck->Update(mLastTrackedPose, tracked);
 }
 
 
@@ -2640,7 +2716,8 @@ void Tracking::Track()
                         bOK = Relocalization();
                         //std::cout << "mCurrentFrame.mTimeStamp:" << to_string(mCurrentFrame.mTimeStamp) << std::endl;
                         //std::cout << "mTimeStampLost:" << to_string(mTimeStampLost) << std::endl;
-                        if(mCurrentFrame.mTimeStamp-mTimeStampLost>3.0f && !bOK)
+                        const bool restartNow = !bOK && EnoughUnmatchedImages();
+                        if((mCurrentFrame.mTimeStamp-mTimeStampLost>3.0f && !bOK) || restartNow)
                         {
                             mState = LOST;
                             Verbose::PrintMess("Track Lost...", Verbose::VERBOSITY_NORMAL);
@@ -2986,9 +3063,33 @@ void Tracking::Track()
 }
 
 
+bool Tracking::EnoughUnmatchedImages()
+{
+    if(mfRestartSeconds <= 0.f)
+        return false;
+
+    // Images of an earlier loss do not count.
+    if(mUsableSince < mTimeStampLost)
+        mUsableSince = -1.0;
+
+    int featuresWithDepth = 0;
+    for(const float depth : mCurrentFrame.mvDepth)
+        featuresWithDepth += depth > 0.f;
+
+    if(featuresWithDepth <= mnMinStartFeatures)
+    {
+        mUsableSince = -1.0;
+        return false;
+    }
+    if(mUsableSince < 0.0)
+        mUsableSince = mCurrentFrame.mTimeStamp;
+    return mCurrentFrame.mTimeStamp - mUsableSince >= mfRestartSeconds;
+}
+
+
 void Tracking::StereoInitialization()
 {
-    if(mCurrentFrame.N>500)
+    if(mCurrentFrame.N>mnMinStartFeatures)
     {
         if (mSensor == System::IMU_STEREO || mSensor == System::IMU_RGBD)
         {
@@ -3021,7 +3122,7 @@ void Tracking::StereoInitialization()
             mCurrentFrame.SetImuPoseVelocity(Rwb0, twb0, Vwb0);
         }
         else
-            mCurrentFrame.SetPose(Sophus::SE3f());
+            mCurrentFrame.SetPose(mbLinkNewMap ? mLastTrackedPose : Sophus::SE3f());
 
         // Create KeyFrame
         KeyFrame* pKFini = new KeyFrame(mCurrentFrame,mpAtlas->GetCurrentMap(),mpKeyFrameDB);

@@ -42,7 +42,7 @@
 #include <mutex>
 #include <unordered_set>
 
-namespace project_filtering { class AsyncSemantics; struct SemanticFrameResult; }
+namespace project_filtering { class AsyncSemantics; class DepthMotionCheck; struct SemanticFrameResult; }
 
 namespace ORB_SLAM3
 {
@@ -447,6 +447,35 @@ protected:
     // fitting. The IMU modes start over after one second, so it must stay
     // well below that.
     float mfInitMinViewGap = 0.f;
+
+    // Project option, off by default (RGBD.MotionCheck): find moving objects
+    // by comparing each depth image with earlier ones.
+    //
+    // MaskMovingObjects adds them to the exclusion mask before the features
+    // are selected. LearnFromDepth stores the image once its pose is known.
+    cv::Mat MaskMovingObjects(const cv::Mat& depth, double timestamp, const cv::Mat& exclusionMask);
+    void LearnFromDepth();
+    // Follows corrections of the map by means of the last reference keyframe.
+    void MoveDepthViewsWithMap();
+    std::shared_ptr<project_filtering::DepthMotionCheck> mpMotionCheck;
+    bool mbMotionCheck = false;
+    KeyFrame* mpMotionReference = nullptr;
+    Sophus::SE3f mMotionReferencePose;
+
+    // Project options for RGB-D after tracking is lost (RGBD.RestartSeconds,
+    // RGBD.MinStartFeatures, RGBD.LinkNewMap), by default as upstream.
+    //
+    // EnoughUnmatchedImages returns true once the images had enough features
+    // to start a map for some time, but could not be matched to the old one.
+    bool EnoughUnmatchedImages();
+    float mfRestartSeconds = 0.f;
+    int mnMinStartFeatures = 500;
+    bool mbLinkNewMap = false;
+    double mUsableSince = -1.0;
+
+    // Last pose while tracking worked. A linked new map starts here: the
+    // camera moved on meanwhile, so the link is only a rough estimate.
+    Sophus::SE3f mLastTrackedPose;
 
     // Project option, 0 (off) by default: LocalMapping thins the keyframe
     // chain to at least this spacing just before the first IMU
